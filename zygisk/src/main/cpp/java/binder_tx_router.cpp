@@ -351,14 +351,19 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
             restore_reply();
             return;
         }
+        // 先在回包之外把字符串造好：一旦这里失败，reply 仍是原始异常包，可以直接放回。
+        jstring fake_val = env->NewStringUTF(it_forge->second.c_str());
+        if (env->ExceptionCheck() || !fake_val) {
+            env->ExceptionClear();
+            if (fake_val) env->DeleteLocalRef(fake_val);
+            restore_reply();
+            return;
+        }
         env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
         env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
         env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
-        jstring fake_val = env->NewStringUTF(it_forge->second.c_str());
-        if (fake_val) {
-            env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake_val);
-            env->DeleteLocalRef(fake_val);
-        }
+        env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake_val);
+        env->DeleteLocalRef(fake_val);
         env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -678,6 +683,7 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
     }
 
     jstring key = env->NewStringUTF("value");
+    if (env->ExceptionCheck() || !key) { env->ExceptionClear(); restore(); return; }
     auto cur = static_cast<jstring>(env->CallObjectMethod(bundle, g_mid_bundle_get_str, key));
     if (env->ExceptionCheck()) {
         env->ExceptionClear(); env->DeleteLocalRef(key); restore(); return;
@@ -702,9 +708,16 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
     env->DeleteLocalRef(cur);
 
     jstring fake = env->NewStringUTF(it->second.c_str());
+    if (env->ExceptionCheck() || !fake) {
+        env->ExceptionClear();
+        if (fake) env->DeleteLocalRef(fake);
+        env->DeleteLocalRef(key);
+        restore();
+        return;
+    }
     env->CallVoidMethod(bundle, g_mid_bundle_put_str, key, fake);
-    if (fake) env->DeleteLocalRef(fake);
-    env->DeleteLocalRef(key); cur = nullptr;
+    env->DeleteLocalRef(fake);
+    env->DeleteLocalRef(key);
 
     if (env->ExceptionCheck()) {
         env->ExceptionClear(); restore(); return;
