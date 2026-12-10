@@ -1261,10 +1261,13 @@ bool needs_mac_wlan_route() noexcept {
 }
 
 bool needs_mac_bt_route() noexcept {
-    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
-    auto it = g_cfg.ident.val_map.find("ENABLED");
-    if (it == g_cfg.ident.val_map.end()) return false;
-    return it->second.find("mac_bt") != std::string::npos;
+    // 蓝牙 MAC 暂停启用。
+    // IBluetooth 一个接口下混着 getAddress() / getState() / getName() / getAlias()
+    // 等多个返回字符串的方法，按「值长什么样」改写必然误伤：实测 getState 的
+    // "ON"/"OFF" 被换掉后目标应用启动即崩（5 秒内反复重启）。
+    // 要恢复这一项，必须先拿到 getAddress 的准确事务码，只改那一个方法；
+    // 在那之前这里一律返回 false，配置里就算写了 mac_bt 也不会生效。
+    return false;
 }
 
 bool needs_gaid_route() noexcept {

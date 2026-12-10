@@ -100,7 +100,11 @@ export function genMacVendor(brand: string): string {
 export const IDENT_ITEMS: IdentItem[] = [
   { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', ready: true, gen: genSerial },
   { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: 'IWifiManager', kind: 'mount', ready: true, gen: genMacVendor },
-  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'IBluetooth', kind: 'mount', ready: true, gen: genMacVendor },
+  {
+    key: 'MAC_BT', label: '蓝牙 MAC', hint: 'IBluetooth', kind: 'mount', ready: false,
+    note: '该接口混有状态/名称等字符串方法，按值形态改写会误伤导致应用崩溃；需先取得 getAddress 事务码',
+    gen: genMacVendor,
+  },
   {
     key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/…/boot_id', kind: 'mount', ready: false,
     note: '文件挂载会让目标应用启动白屏，需改为 read() 返回值改写',
