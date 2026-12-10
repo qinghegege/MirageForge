@@ -534,18 +534,19 @@ void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key)
     if (c) env->ReleaseStringUTFChars(cur, c);
     env->DeleteLocalRef(cur);
 
-    // 无权限时 getAddress() 返回空串，这种也要给出伪装值；
-    // 非空且不是 MAC 形态（例如蓝牙设备名）一律原样放回。
-    // 蓝牙在无权限时会返回空白/不可打印字符，这类都要当「无值」处理。
-    // 只有「明显是设备名」的值（足够长且含可读字母）才放行。
-    bool printable_word = false;
+    // IBluetooth 下不只有 getAddress()：
+    //   getState() -> "ON" / "OFF" / "TURNING_ON"
+    //   getName()  -> 设备名
+    // 这些绝不能碰。判定规则是「只要有可打印字符且不是 MAC 形态就放行」，
+    // 只有空白 / 不可打印（无权限时 getAddress 的返回值）才替换。
+    bool has_content = false;
     for (char ch : orig) {
-        if (ch >= 0x20 && ch <= 0x7e && !((ch >= '0' && ch <= '9') || ch == ':')) {
-            printable_word = true;
+        if (ch >= 0x20 && ch <= 0x7e) {
+            has_content = true;
             break;
         }
     }
-    if (printable_word && orig.size() > 17) {
+    if (has_content && !is_mac_like(orig)) {
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
             std::string hx;
             for (char ch : orig) { hx += "0123456789abcdef"[(ch >> 4) & 0xf]; hx += "0123456789abcdef"[ch & 0xf]; }

@@ -33,7 +33,6 @@ set(MIRAGE_SOURCES
     graphics/opencl_hook.cpp
 
     java/binder_tx_router.cpp
-    java/mediadrm_hook.cpp
     java/jvm_art.cpp
 
     linker/elf_got_patcher.cpp
