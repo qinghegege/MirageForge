@@ -853,3 +853,5 @@ mod tests {
         assert!(!out.contains("OLDSERIAL"));
     }
 }
+
+// [ci] canary trigger 2026-12-10
