@@ -378,6 +378,8 @@ struct AppRouteDe {
     ident_surface: Option<String>,
     #[serde(rename = "identEnabled", default)]
     ident_enabled: Option<String>,
+    #[serde(rename = "identCustom", default)]
+    ident_custom: Option<String>,
     #[serde(default)]
     overrides: AppOverrides,
 }
@@ -430,6 +432,9 @@ pub struct AppRoute {
     /// 启用的标识符 CSV（见 identifiers::IDENT_KEYS）
     #[serde(rename = "identEnabled", default, skip_serializing_if = "String::is_empty")]
     pub ident_enabled: String,
+    /// 手动指定的标识符（多行 KEY=VALUE，KEY 取 SERIAL/IMEI/MAC_WLAN0/... 等）；留空则按种子派生
+    #[serde(rename = "identCustom", default, skip_serializing_if = "String::is_empty")]
+    pub ident_custom: String,
     #[serde(default, skip_serializing_if = "AppOverrides::is_empty")]
     pub overrides: AppOverrides,
 }
@@ -489,6 +494,7 @@ impl From<AppRouteDe> for AppRoute {
             ident_rotate: raw.ident_rotate.unwrap_or_default(),
             ident_surface: raw.ident_surface.unwrap_or_default(),
             ident_enabled: raw.ident_enabled.unwrap_or_default(),
+            ident_custom: raw.ident_custom.unwrap_or_default(),
             overrides: raw.overrides,
         };
         route.normalize();
@@ -503,6 +509,7 @@ impl AppRoute {
         self.ident_rotate = crate::identifiers::sanitize_rotate(&self.ident_rotate);
         self.ident_surface = crate::identifiers::sanitize_surface(&self.ident_surface);
         self.ident_enabled = crate::identifiers::sanitize_ident_enabled(&self.ident_enabled);
+        self.ident_custom = crate::identifiers::sanitize_ident_custom(&self.ident_custom);
         // seed 缺失 / 启用列表为空时整体落回关闭，绝不半开
         if self.ident_seed.is_empty() || self.ident_enabled.is_empty() {
             self.ident = false;
@@ -686,6 +693,7 @@ impl AutoSpoofConfig {
             ident_rotate: String::new(),
             ident_surface: self.ident_surface.clone(),
             ident_enabled: self.ident_enabled.clone(),
+            ident_custom: String::new(),
             overrides: AppOverrides::default(),
         };
         r.normalize();

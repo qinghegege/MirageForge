@@ -152,7 +152,7 @@ impl StoreEngine {
                     .unwrap_or_default();
 
                 // 第 20 列（v5）：标识符层；旧表缺失时整体保持关闭
-                let (ident, ident_seed, ident_rotate, ident_surface, ident_enabled) =
+                let (ident, ident_seed, ident_rotate, ident_surface, ident_enabled, ident_custom) =
                     match parts.get(19).filter(|s| !s.is_empty()) {
                         Some(b64) => {
                             let parsed = base64_url_decode(b64).and_then(|b| {
@@ -165,9 +165,11 @@ impl StoreEngine {
                                     j.get("r").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     j.get("u").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     j.get("e").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    j.get("c").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                 ),
                                 None => (
                                     false,
+                                    String::new(),
                                     String::new(),
                                     String::new(),
                                     String::new(),
@@ -177,6 +179,7 @@ impl StoreEngine {
                         }
                         None => (
                             false,
+                            String::new(),
                             String::new(),
                             String::new(),
                             String::new(),
@@ -208,6 +211,7 @@ impl StoreEngine {
                     ident_rotate,
                     ident_surface,
                     ident_enabled,
+                    ident_custom,
                     overrides,
                 };
                 r.normalize();
@@ -341,6 +345,7 @@ impl StoreEngine {
                     "r": r.ident_rotate,
                     "u": r.ident_surface,
                     "e": r.ident_enabled,
+                    "c": r.ident_custom,
                 });
                 base64_url_encode(payload.to_string().as_bytes())
             } else {
@@ -483,6 +488,7 @@ impl StoreEngine {
             &r.ident_surface,
             "hook",
             host_cmdline.trim_end(),
+            &r.ident_custom,
         );
         let mut out = Vec::new();
         for l in lines {

@@ -61,6 +61,8 @@ const fpsPresets = [0, 90, 120, 144, 165];
 const overrideRamStr = ref('');
 const overrideCoresStr = ref('');
 const overrideCustomProps = ref('');
+const identCustomDraft = ref('');
+const identSeedDraft = ref('');
 const processRulesDraft = ref('');
 
 // 系统属性行双击 / 长按手势状态
@@ -198,6 +200,8 @@ function syncDrafts() {
   overrideRamStr.value = ovr?.ramGb ? String(ovr.ramGb) : '';
   overrideCoresStr.value = ovr?.cpuCores ? String(ovr.cpuCores) : '';
   overrideCustomProps.value = ovr?.customProps || '';
+  identCustomDraft.value = currentRoute.value?.identCustom || '';
+  identSeedDraft.value = currentRoute.value?.identSeed || '';
   processRulesDraft.value = currentRoute.value?.processRules || '';
 }
 
@@ -550,6 +554,34 @@ async function saveOverrides() {
   };
   await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
   showToast(isAppOverridesEmpty(parsed) ? '已清空本应用局部覆写' : '已保存本应用专属局部覆写');
+}
+
+function randomizeIdentSeed() {
+  const arr = new Uint8Array(32);
+  crypto.getRandomValues(arr);
+  identSeedDraft.value = Array.from(arr)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  triggerHaptic('light');
+  showToast('已生成新种子，点「保存标识符」后重启应用生效');
+}
+
+async function saveIdent() {
+  if (!props.app || !currentRoute.value) return;
+  triggerHaptic('medium');
+  const draft: AppRoute = {
+    ...currentRoute.value,
+    ident: true,
+    mountNs: true,
+    identSeed: identSeedDraft.value.trim() || currentRoute.value.identSeed || '',
+    identCustom: identCustomDraft.value.trim(),
+  };
+  await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
+  showToast(
+    draft.identCustom
+      ? '已保存：手动指定的值优先生效，其余仍按种子派生'
+      : '已保存：全部标识符按种子派生（永久稳定）'
+  );
 }
 
 async function clearOverrides() {
@@ -979,6 +1011,38 @@ function formatRuntimeTime(ts: number): string {
                     placeholder="ro.product.marketname=Xiaomi 15 Ultra&#10;persist.vendor.camera.foo=1"
                   ></textarea>
                 </label>
+
+                <label v-if="currentRoute?.ident" class="ovr-field">
+                  <span>标识符种子（决定全部派生值，保存后永久固定）</span>
+                  <div style="display: flex; gap: 8px; align-items: center">
+                    <input
+                      class="liquid-input"
+                      style="flex: 1; font-family: monospace; font-size: 11px"
+                      :value="identSeedDraft"
+                      readonly
+                      placeholder="保存后自动生成"
+                    />
+                    <button class="btn-ovr-clear tactile-press" @click="randomizeIdentSeed">
+                      随机生成
+                    </button>
+                  </div>
+                </label>
+
+                <label v-if="currentRoute?.ident" class="ovr-field">
+                  <span>手动指定（留空 = 按种子派生；每行一条 项=VALUE）</span>
+                  <textarea
+                    v-model="identCustomDraft"
+                    rows="4"
+                    class="liquid-input ovr-textarea"
+                    placeholder="SERIAL=SM9F2A11C4&#10;IMEI=350000000000000&#10;MAC_WLAN0=8a:11:22:33:44:55&#10;BOOT_ID=0f0e0d0c-0b0a-4908-8706-050403020100"
+                  ></textarea>
+                </label>
+
+                <div v-if="currentRoute?.ident" class="ovr-actions">
+                  <button class="btn-ovr-save tactile-press" @click="saveIdent">
+                    保存标识符
+                  </button>
+                </div>
 
                 <div class="ovr-actions">
                   <button

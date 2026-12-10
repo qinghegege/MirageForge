@@ -126,6 +126,8 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
   const processRules = sanitizeProcessRules(raw.processRules);
   const overrides = normalizeAppOverrides(raw.overrides);
   const ident = Boolean(raw.ident);
+  const identSeed = String(raw.identSeed || '').trim();
+  const identCustom = String(raw.identCustom || '').trim();
 
   const out: AppRoute = {
     tplId: String(raw.tplId),
@@ -140,6 +142,8 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
     vfsNodes,
     probe: Boolean(raw.probe),
     ident,
+    ...(identSeed ? { identSeed } : {}),
+    ...(identCustom ? { identCustom } : {}),
     sdkSpoof: Boolean(raw.sdkSpoof) && build,
     hdrSpoof: Boolean(raw.hdrSpoof) && (build || gl),
     refreshRate: build || gl ? sanitizeRefreshRate(raw.refreshRate) : 0,

@@ -39,6 +39,7 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
             &route.ident_surface,
             "hook",
             host_cmdline.trim_end(),
+            &route.ident_custom,
         );
         for l in ident_lines {
             if l.starts_with("META:") || l.starts_with("IDENT:") || l.starts_with("VFS:") {

@@ -809,6 +809,14 @@ fn main() {
                     "--ident-enabled",
                     "",
                 ));
+                let ident_custom = if let Some(b64) = find_opt(&args, "--ident-custom-b64") {
+                    base64_url_decode(b64)
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                        .map(|s| identifiers::sanitize_ident_custom(&s))
+                        .unwrap_or_default()
+                } else {
+                    identifiers::sanitize_ident_custom(get_opt(&args, "--ident-custom", ""))
+                };
 
                 let mut route = AppRoute {
                     pkg_name: args[3].clone(),
@@ -834,6 +842,7 @@ fn main() {
                     ident_rotate,
                     ident_surface,
                     ident_enabled,
+                    ident_custom,
                     overrides,
                 };
                 // 未提供种子时先补齐再规范化：normalize 会把「缺种子的 ident」整体落回关闭

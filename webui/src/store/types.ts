@@ -118,6 +118,10 @@ export interface AppRoute {
   probe: boolean;
   /** 标识符层：serial / IMEI / MAC / android_id / boot_id 等，仅对本应用生效 */
   ident?: boolean;
+  /** 派生种子（64 hex）。留空由 CLI 首次自动生成，之后永久固定 */
+  identSeed?: string;
+  /** 手动指定标识符：多行 KEY=VALUE，例如 SERIAL=xxx / IMEI=yyy；留空则按种子派生 */
+  identCustom?: string;
   sdkSpoof: boolean;
   hdrSpoof: boolean;
   refreshRate: number;

@@ -202,6 +202,48 @@ pub fn sanitize_surface(raw: &str) -> String {
     kept.join(",")
 }
 
+/// 自定义标识符文本：只保留 `KEY=VALUE` 行，KEY 必须是已知标识符（大写）
+pub fn sanitize_ident_custom(raw: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let key = k.trim().to_ascii_uppercase();
+        let val = v.trim();
+        if val.is_empty() || val.len() > 96 || !val.is_ascii() {
+            continue;
+        }
+        if !IDENT_KEYS.iter().any(|id| id.to_ascii_uppercase() == key) {
+            continue;
+        }
+        if !out.iter().any(|e| e.starts_with(&format!("{}=", key))) {
+            out.push(format!("{}={}", key, val));
+        }
+    }
+    out.join("\n")
+}
+
+fn custom_lookup(custom: &str, key: &str) -> Option<String> {
+    if custom.is_empty() {
+        return None;
+    }
+    let want = key.to_ascii_uppercase();
+    for line in custom.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim().to_ascii_uppercase() == want {
+                let val = v.trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// 启用列表：白名单过滤；空输入 = 全选（开箱可用）
 pub fn sanitize_ident_enabled(raw: &str) -> String {
     let mut kept: Vec<&str> = IDENT_KEYS
@@ -522,6 +564,7 @@ pub fn compile_ident_lines(
     surface_csv: &str,
     fallback: &str,
     host_cmdline: &str,
+    custom_text: &str,
 ) -> Vec<String> {
     let seed = sanitize_seed(seed_hex);
     if seed.is_empty() || pkg.trim().is_empty() {
@@ -580,6 +623,21 @@ pub fn compile_ident_lines(
     let gsf_id = d_gsf.map(|d| fmt_android_id(&d)).unwrap_or_default();
     let drm_id = d_drm.map(|d| hex_encode(&d)).unwrap_or_default();
     let randid = d_rand.map(|d| fmt_android_id(&d)).unwrap_or_default();
+    // 手动指定优先：用户在 conf/UI 里填的 KEY=VALUE 覆盖派生结果
+    let ov = |k: &str, cur: String| custom_lookup(custom_text, k).unwrap_or(cur);
+    let serial = ov("serial", serial);
+    let imei = ov("imei", imei);
+    let meid = ov("meid", meid);
+    let mac_wlan0 = ov("mac_wlan0", mac_wlan0);
+    let mac_eth0 = ov("mac_eth0", mac_eth0);
+    let mac_bt = ov("mac_bt", mac_bt);
+    let android_id = ov("android_id", android_id);
+    let boot_id = ov("boot_id", boot_id);
+    let gaid = ov("gaid", gaid);
+    let oaid = ov("oaid", oaid);
+    let subscriber_id = ov("subscriber_id", subscriber_id);
+    let sim_serial = ov("sim_serial", sim_serial);
+
     let cmdline = d_cmd
         .map(|_| patch_cmdline(host_cmdline, &serial, &mac_wlan0, &mac_bt))
         .filter(|s| !s.is_empty());
@@ -853,5 +911,3 @@ mod tests {
         assert!(!out.contains("OLDSERIAL"));
     }
 }
-
-// [ci] canary trigger 2026-12-10
