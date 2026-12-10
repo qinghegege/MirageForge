@@ -223,11 +223,9 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     if route.ident && route.ident_java_hook {
         lines.push("META:IDENT_JAVA_HOOK=1".to_string());
     }
-    // 只有 Boot ID 走文件面（单文件挂载），其余标识符一律走 Binder/属性面。
-    // 之前一次挂 5 个 sysfs 节点导致应用启动失败，现在只保留 boot_id 一个。
-    if route.ident && route.ident_enabled.contains("boot_id") {
-        lines.push("META:IDENT_VFS=1".to_string());
-    }
+    // 文件面暂不启用：即使只挂 boot_id 一个文件，目标应用也会白屏卡在启动。
+    // Boot ID 后续改用 read() 返回值改写，不再动挂载表。
+    // （保留位置说明，避免以后有人又加回来踩同一个坑。）
     lines.extend(ident_prop_lines.drain(..));
 
     if route.build {

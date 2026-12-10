@@ -779,14 +779,9 @@ pub fn compile_ident_lines(
 
         // /proc/cmdline 整体覆写风险高（部分库会解析 androidboot.*），默认不做
         let _ = cmdline;
-        if !boot_id.is_empty() {
-            push_file(
-                "/proc/sys/kernel/random/boot_id",
-                &format!("{}\n", boot_id),
-                &mut lines,
-                &mut idx,
-            );
-        }
+        // Boot ID 不再走文件挂载：单文件 bind 也会让目标应用启动白屏，
+        // 后续改用 read() 返回值改写。
+        let _ = &boot_id;
         // MAC 地址改由 Binder 层（IWifiManager / IBluetooth）改写，
         // 不再挂载 sysfs 节点：挂载点越多，进程启动越容易被打断。
         let _ = (&mac_wlan0, &mac_eth0, &mac_bt);
