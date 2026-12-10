@@ -129,6 +129,7 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
   const identSeed = String(raw.identSeed || '').trim();
   const identCustom = String(raw.identCustom || '').trim();
   const identJavaHook = Boolean(raw.identJavaHook);
+  const identEnabled = String(raw.identEnabled || '').trim();
 
   const out: AppRoute = {
     tplId: String(raw.tplId),
@@ -146,6 +147,7 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
     ...(identSeed ? { identSeed } : {}),
     ...(identCustom ? { identCustom } : {}),
     ...(identJavaHook ? { identJavaHook } : {}),
+    ...(identEnabled ? { identEnabled } : {}),
     sdkSpoof: Boolean(raw.sdkSpoof) && build,
     hdrSpoof: Boolean(raw.hdrSpoof) && (build || gl),
     refreshRate: build || gl ? sanitizeRefreshRate(raw.refreshRate) : 0,

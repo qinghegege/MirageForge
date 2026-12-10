@@ -986,6 +986,8 @@ function buildRouteSetCliCmd(pkg: string, rawRoute: AppRoute, restart: boolean):
     `--probe ${nr.probe ? 1 : 0}`,
     `--ident ${nr.ident ? 1 : 0}`,
     nr.identSeed ? `--ident-seed "${nr.identSeed}"` : '',
+    // 必须显式下发，否则 CLI 会用默认集合覆盖用户选择（表现为开关自动回退）
+    nr.identEnabled ? `--ident-enabled "${nr.identEnabled}"` : '',
     nr.identCustom ? `--ident-custom-b64 "${encodeBase64Url(nr.identCustom)}"` : '',
     nr.identJavaHook ? '--ident-java-hook 1' : '',
     `--sdk ${nr.sdkSpoof ? 1 : 0}`,

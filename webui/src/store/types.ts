@@ -122,6 +122,8 @@ export interface AppRoute {
   identSeed?: string;
   /** 手动指定标识符：多行 KEY=VALUE，例如 SERIAL=xxx / IMEI=yyy；留空则按种子派生 */
   identCustom?: string;
+  /** 启用的标识符 CSV（serial,imei,mac_wlan0,…）；空 = 后端默认（零脏页组） */
+  identEnabled?: string;
   /** 是否安装进程内 Hook 引擎（勾选 Hook 组任一项时自动开启） */
   identJavaHook?: boolean;
   sdkSpoof: boolean;
