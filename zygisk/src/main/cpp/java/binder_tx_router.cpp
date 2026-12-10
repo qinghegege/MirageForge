@@ -327,6 +327,77 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
+bool is_mac_like(const std::string &v) noexcept {
+    if (v.size() != 17) return false;
+    for (size_t i = 0; i < v.size(); ++i) {
+        char c = v[i];
+        if (i % 3 == 2) {
+            if (c != ':') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 蓝牙 MAC：IBluetooth.getAddress() 直接返回 String。
+// 该接口还有 getName() 等同样返回 String 的方法，所以按「值形态是 MAC」判定，
+// 名字、状态之类一律不动。
+void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
+    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str ||
+        !g_mid_parcel_read_int || !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find(val_key);
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 17) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    auto restore = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+
+    auto cur = static_cast<jstring>(env->CallObjectMethod(replyObj, g_mid_parcel_read_str));
+    if (env->ExceptionCheck() || !cur) { restore(); return; }
+    const char *c = env->GetStringUTFChars(cur, nullptr);
+    std::string orig = c ? std::string(c) : std::string();
+    if (c) env->ReleaseStringUTFChars(cur, c);
+    env->DeleteLocalRef(cur);
+
+    if (!is_mac_like(orig)) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("BT_SKIP", val_key, "shape=" + orig);
+        }
+        restore();
+        return;
+    }
+
+    jstring fake = env->NewStringUTF(it->second.c_str());
+    if (env->ExceptionCheck() || !fake) {
+        env->ExceptionClear();
+        if (fake) env->DeleteLocalRef(fake);
+        restore();
+        return;
+    }
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake);
+    env->DeleteLocalRef(fake);
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_MAC_BT", "IBluetooth", it->second);
+    }
+}
+
 // GAID / App Set ID 的回包结构相同：
 //   exception(int) + id(String) + flag(int)
 // 只有确认「读完 String+int 后正好到达包尾」才改写，多一个字节都不碰。
@@ -633,7 +704,9 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_aid = needs_android_id_route();
     const bool hit_gaid = needs_gaid_route();
     const bool hit_appset = needs_appset_route();
-    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid && !hit_gaid && !hit_appset, 1)) {
+    const bool hit_bt = needs_mac_bt_route();
+    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid &&
+                         !hit_gaid && !hit_appset && !hit_bt, 1)) {
         return ok;
     }
 
@@ -690,6 +763,10 @@ jboolean hook_BinderProxy_transactNative(
         // ITelephony 方法太多（多数不返回 String），异常包伪造会把别的方法搞坏，
         // 先只做观测，等拿到 code 再精确放行。
     }
+    if (hit_bt && binder_proxy_has_desc(env, thiz, "android.bluetooth.IBluetooth")) {
+        handle_mac_string_reply(env, replyObj, "MAC_BT");
+        return ok;
+    }
     if (hit_gaid && binder_proxy_has_desc(
             env, thiz, "com.google.android.gms.ads.identifier.internal.IAdvertisingIdService")) {
         handle_id_parcelable_reply(env, replyObj, "GAID");
@@ -709,6 +786,18 @@ jboolean hook_BinderProxy_transactNative(
         return ok;
     }
 
+    // Wi-Fi MAC 走 WifiInfo Parcelable，字段多且顺序随版本变化，
+    // 这里只记录规模，等确认结构后再动。
+    if (__builtin_expect(g_cfg.probe.enabled, 0) &&
+        binder_proxy_has_desc(env, thiz, "android.net.wifi.IWifiManager")) {
+        emit_probe("WIFI_CALL", "IWifiManager",
+                   "code=" + std::to_string(code) +
+                   " replySize=" + std::to_string(
+                       g_mid_parcel_data_size
+                           ? env->CallIntMethod(replyObj, g_mid_parcel_data_size)
+                           : 0));
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
     // 所有已知路由都未命中时才记录，用于发现 GSF / OAID / DRM 的真实接口
     if (__builtin_expect(g_cfg.probe.enabled, 0)) probe_unknown_interface(env, thiz);
     return ok;
@@ -978,6 +1067,13 @@ bool init_content_provider_route(JNIEnv *env) {
 
 } // namespace
 
+bool needs_mac_bt_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("mac_bt") != std::string::npos;
+}
+
 bool needs_gaid_route() noexcept {
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
@@ -1030,7 +1126,8 @@ bool needs_serial_ident_route() noexcept {
 bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
            needs_telephony_ident_route() || needs_serial_ident_route() ||
-           needs_android_id_route() || needs_gaid_route() || needs_appset_route();
+           needs_android_id_route() || needs_gaid_route() || needs_appset_route() ||
+           needs_mac_bt_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -1048,7 +1145,9 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     // 否则单独开这两项时 hook 不会被安装。
     const bool gaid_ready = needs_gaid_route();
     const bool appset_ready = needs_appset_route();
-    if (!am_ready && !pm_ready && !tel_ready && !aid_ready && !gaid_ready && !appset_ready) {
+    const bool bt_ready = needs_mac_bt_route();
+    if (!am_ready && !pm_ready && !tel_ready && !aid_ready &&
+        !gaid_ready && !appset_ready && !bt_ready) {
         return false;
     }
 

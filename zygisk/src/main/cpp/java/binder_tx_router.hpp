@@ -22,6 +22,7 @@ bool needs_serial_ident_route() noexcept;
 bool needs_android_id_route() noexcept;
 bool needs_gaid_route() noexcept;
 bool needs_appset_route() noexcept;
+bool needs_mac_bt_route() noexcept;
 bool needs_binder_tx_router() noexcept;
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env);
