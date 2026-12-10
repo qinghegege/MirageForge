@@ -20,6 +20,38 @@ fn parse_fingerprint_type_tags(fp: &str) -> Option<(&str, &str)> {
     Some((bt, tg))
 }
 
+
+// ============================================================================
+// 属性存在性探测：只有真机确实存在的键才写进 conf。
+// 不存在的键一律跳过（绝不注入），这样属性区 trie 永远不需要新插入节点，
+// 既保证 0 结构破坏，又不会因为「怕崩」而牺牲真的存在的键。
+// ============================================================================
+fn host_has_getprop() -> bool {
+    std::process::Command::new("getprop")
+        .arg("ro.serialno")
+        .output()
+        .is_ok()
+}
+
+fn prop_exists_with_cache(
+    key: &str,
+    available: bool,
+    cache: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    if !available {
+        return true; // 非 Android 环境（CI/桌面预览）不做过滤
+    }
+    if let Some(v) = cache.get(key) {
+        return *v;
+    }
+    let exists = match std::process::Command::new("getprop").arg(key).output() {
+        Ok(out) => !out.stdout.is_empty() && out.stdout.iter().any(|b| !b.is_ascii_whitespace()),
+        Err(_) => true,
+    };
+    cache.insert(key.to_string(), exists);
+    exists
+}
+
 pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     let mut lines: Vec<String> = Vec::with_capacity(192);
 
@@ -41,11 +73,16 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
             host_cmdline.trim_end(),
             &route.ident_custom,
         );
+        let can_probe = host_has_getprop();
+        let mut probed: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
         for l in ident_lines {
             if l.starts_with("META:") || l.starts_with("IDENT:") || l.starts_with("VFS:") {
                 ident_block_lines.push(l);
-            } else {
-                ident_prop_lines.push(l);
+            } else if let Some((k, _)) = l.split_once('=') {
+                // 属性行：真机不存在就跳过（不注入、不破坏属性区结构）
+                if prop_exists_with_cache(k.trim(), can_probe, &mut probed) {
+                    ident_prop_lines.push(l);
+                }
             }
         }
     }

@@ -718,14 +718,48 @@ pub fn compile_ident_lines(
     // 绝不注入自造键（如 ro.ident.*），否则属性区 trie 需要新插入节点，
     // 布局对不上会损坏整块属性区，表现为目标应用秒退/黑屏。
     if csv_contains(surface_csv, "prop") && !serial.is_empty() {
-        push(&mut lines, "ro.serialno", &serial);
-        push(&mut lines, "ro.boot.serialno", &serial);
+        for k in [
+            "ro.serialno",
+            "ro.boot.serialno",
+            "ro.boot.baseband.serialno",
+            "persist.sys.serialno",
+            "ro.kernel.androidboot.serialno",
+            "ro.boot.hardware.serial",
+        ] {
+            push(&mut lines, k, &serial);
+        }
     }
     if csv_contains(surface_csv, "prop") && !mac_wlan0.is_empty() {
-        push(&mut lines, "ro.boot.wifimacaddr", &mac_wlan0);
+        for k in [
+            "ro.boot.wifimacaddr",
+            "ro.wifi.macaddr",
+            "persist.vendor.wifi.mac",
+            "ro.vendor.wifi.mac",
+        ] {
+            push(&mut lines, k, &mac_wlan0);
+        }
     }
     if csv_contains(surface_csv, "prop") && !mac_bt.is_empty() {
-        push(&mut lines, "ro.boot.btmacaddr", &mac_bt);
+        for k in [
+            "ro.boot.btmacaddr",
+            "ro.bluetooth.macaddr",
+            "persist.vendor.bt.mac",
+        ] {
+            push(&mut lines, k, &mac_bt);
+        }
+    }
+    if csv_contains(surface_csv, "prop") && !imei.is_empty() {
+        for k in [
+            "ro.ril.oem.imei",
+            "ro.ril.oem.imei1",
+            "persist.radio.imei",
+            "gsm.sim.imei",
+        ] {
+            push(&mut lines, k, &imei);
+        }
+    }
+    if csv_contains(surface_csv, "prop") && !meid.is_empty() {
+        push(&mut lines, "ro.ril.oem.meid", &meid);
     }
 
     // ---- 文件可见面：VFS:IDENT_FILE_<n>=<路径>|<b64 原始内容> ----
