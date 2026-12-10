@@ -123,11 +123,9 @@ export const IDENT_ITEMS: IdentItem[] = [
     note: '厂商私有接口未定位',
     gen: randUuid,
   },
-  {
-    key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', ready: false,
-    note: 'MediaDrm 走 native 调用，需要 ART/native 层 hook',
-    gen: () => randHex(64),
-  },
+  // 通过 IMediaDrm 的 Binder 回包改写：deviceUniqueId 固定 64 位 hex，
+  // 该接口其它字符串属性（vendor/version）按「值必须是 64 hex」自动放行。
+  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'IMediaDrm', kind: 'hook', ready: true, gen: () => randHex(64) },
   { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: genImei },
   {
     key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', ready: false,

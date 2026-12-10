@@ -735,6 +735,10 @@ pub fn compile_ident_lines(
             "persist.sys.serialno",
             "ro.kernel.androidboot.serialno",
             "ro.boot.hardware.serial",
+            // 部分 ROM 把序列号同时写进 chipec / chipecid，腾讯系检测会读这里。
+            // 只改 ro.serialno 会在这些键上留下真值（实机上残留过完整序列号）。
+            "ro.boot.chipec",
+            "ro.boot.chipecid",
         ] {
             push(&mut lines, k, &serial);
         }

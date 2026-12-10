@@ -441,6 +441,72 @@ bool is_mac_like(const std::string &v) noexcept {
 // 蓝牙 MAC：IBluetooth.getAddress() 直接返回 String。
 // 该接口还有 getName() 等同样返回 String 的方法，所以按「值形态是 MAC」判定，
 // 名字、状态之类一律不动。
+bool is_hex64(const std::string &v) noexcept {
+    if (v.size() != 64) return false;
+    for (char c : v) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
+}
+
+// Widevine 的 deviceUniqueId 是 64 位十六进制，MediaDrm.getPropertyString 最终走
+// IMediaDrm 的 Binder 调用并返回字符串，因此可以在回包层直接换掉。
+// 该接口还有 vendor/version 等字符串属性，按「值必须是 64 hex」过滤。
+void handle_drm_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
+    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str ||
+        !g_mid_parcel_read_int || !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find(val_key);
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 64) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    auto restore = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+
+    auto cur = static_cast<jstring>(env->CallObjectMethod(replyObj, g_mid_parcel_read_str));
+    if (env->ExceptionCheck() || !cur) { restore(); return; }
+    const char *c = env->GetStringUTFChars(cur, nullptr);
+    std::string orig = c ? std::string(c) : std::string();
+    if (c) env->ReleaseStringUTFChars(cur, c);
+    env->DeleteLocalRef(cur);
+
+    if (!is_hex64(orig)) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_SKIP", val_key, "shape=" + (orig.size() > 40 ? orig.substr(0, 40) : orig));
+        }
+        restore();
+        return;
+    }
+
+    jstring fake = env->NewStringUTF(it->second.c_str());
+    if (env->ExceptionCheck() || !fake) {
+        env->ExceptionClear();
+        if (fake) env->DeleteLocalRef(fake);
+        restore();
+        return;
+    }
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake);
+    env->DeleteLocalRef(fake);
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_DRM_ID", "IMediaDrm", it->second);
+    }
+}
+
 void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
     if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str ||
         !g_mid_parcel_read_int || !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
@@ -470,9 +536,11 @@ void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key)
 
     // 无权限时 getAddress() 返回空串，这种也要给出伪装值；
     // 非空且不是 MAC 形态（例如蓝牙设备名）一律原样放回。
-    if (!orig.empty() && !is_mac_like(orig)) {
+    bool blank = true;
+    for (char ch : orig) { if (ch != ' ' && ch != '\t' && ch != '\0') { blank = false; break; } }
+    if (!blank && !is_mac_like(orig)) {
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("BT_SKIP", val_key, "shape=" + orig);
+            emit_probe("BT_SKIP", val_key, "shape=" + orig);   // 非空非 MAC：设备名等，放行
         }
         restore();
         return;
@@ -806,8 +874,10 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_appset = needs_appset_route();
     const bool hit_bt = needs_mac_bt_route();
     const bool hit_wifi = needs_mac_wlan_route();
+    const bool hit_drm = needs_drm_route();
     if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid &&
-                         !hit_gaid && !hit_appset && !hit_bt && !hit_wifi, 1)) {
+                         !hit_gaid && !hit_appset && !hit_bt && !hit_wifi &&
+                         !hit_drm, 1)) {
         return ok;
     }
 
@@ -870,6 +940,10 @@ jboolean hook_BinderProxy_transactNative(
     }
     if (hit_wifi && binder_proxy_has_desc(env, thiz, "android.net.wifi.IWifiManager")) {
         handle_wifi_mac_by_scan(env, replyObj, "MAC_WLAN0");
+        return ok;
+    }
+    if (hit_drm && binder_proxy_has_desc(env, thiz, "android.media.IMediaDrm")) {
+        handle_drm_string_reply(env, replyObj, "DRM_ID");
         return ok;
     }
     if (hit_gaid && binder_proxy_has_desc(
@@ -1162,6 +1236,13 @@ bool init_content_provider_route(JNIEnv *env) {
 
 } // namespace
 
+bool needs_drm_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("drm_id") != std::string::npos;
+}
+
 bool needs_mac_wlan_route() noexcept {
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
@@ -1229,7 +1310,7 @@ bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
            needs_telephony_ident_route() || needs_serial_ident_route() ||
            needs_android_id_route() || needs_gaid_route() || needs_appset_route() ||
-           needs_mac_bt_route() || needs_mac_wlan_route();
+           needs_mac_bt_route() || needs_mac_wlan_route() || needs_drm_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -1249,8 +1330,9 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     const bool appset_ready = needs_appset_route();
     const bool bt_ready = needs_mac_bt_route();
     const bool wifi_ready = needs_mac_wlan_route();
+    const bool drm_ready = needs_drm_route();
     if (!am_ready && !pm_ready && !tel_ready && !aid_ready &&
-        !gaid_ready && !appset_ready && !bt_ready && !wifi_ready) {
+        !gaid_ready && !appset_ready && !bt_ready && !wifi_ready && !drm_ready) {
         return false;
     }
 
