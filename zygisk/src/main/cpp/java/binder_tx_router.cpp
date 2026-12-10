@@ -536,11 +536,20 @@ void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key)
 
     // 无权限时 getAddress() 返回空串，这种也要给出伪装值；
     // 非空且不是 MAC 形态（例如蓝牙设备名）一律原样放回。
-    bool blank = true;
-    for (char ch : orig) { if (ch != ' ' && ch != '\t' && ch != '\0') { blank = false; break; } }
-    if (!blank && !is_mac_like(orig)) {
+    // 蓝牙在无权限时会返回空白/不可打印字符，这类都要当「无值」处理。
+    // 只有「明显是设备名」的值（足够长且含可读字母）才放行。
+    bool printable_word = false;
+    for (char ch : orig) {
+        if (ch >= 0x20 && ch <= 0x7e && !((ch >= '0' && ch <= '9') || ch == ':')) {
+            printable_word = true;
+            break;
+        }
+    }
+    if (printable_word && orig.size() > 17) {
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("BT_SKIP", val_key, "shape=" + orig);   // 非空非 MAC：设备名等，放行
+            std::string hx;
+            for (char ch : orig) { hx += "0123456789abcdef"[(ch >> 4) & 0xf]; hx += "0123456789abcdef"[ch & 0xf]; }
+            emit_probe("BT_SKIP", val_key, "len=" + std::to_string(orig.size()) + " hex=" + hx);
         }
         restore();
         return;

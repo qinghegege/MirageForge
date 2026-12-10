@@ -80,6 +80,30 @@ bool needs_mediadrm_hook() noexcept {
 }
 
 bool install_mediadrm_hook(zygisk::Api *api, JNIEnv *env) {
+    // 先说明「为什么装/不装」，否则失败时日志里什么都看不到
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        std::string why = "ok";
+        if (!g_cfg.ident.enabled) {
+            why = "ident_off";
+        } else if (!g_cfg.ident.java_hook) {
+            why = "hook_off";
+        } else {
+            auto en = g_cfg.ident.val_map.find("ENABLED");
+            if (en == g_cfg.ident.val_map.end()) {
+                why = "no_enabled_key";
+            } else if (en->second.find("drm_id") == std::string::npos) {
+                why = "drm_not_enabled";
+            } else {
+                auto v = g_cfg.ident.val_map.find("DRM_ID");
+                if (v == g_cfg.ident.val_map.end()) {
+                    why = "no_drm_value";
+                } else if (v->second.size() != 64) {
+                    why = "drm_len_" + std::to_string(v->second.size());
+                }
+            }
+        }
+        emit_probe("DRM_NEED", "state", why);
+    }
     if (!api || !env || !needs_mediadrm_hook()) return false;
     if (g_drm_hooked.load(std::memory_order_acquire)) return true;
 

@@ -331,9 +331,9 @@ public:
         if (will_hook_binder) {
             install_binder_tx_router(api, env);
         }
-        if (needs_mediadrm_hook()) {
-            install_mediadrm_hook(api, env);
-        }
+        // 无条件调用：内部自行判断并输出 DRM_NEED 诊断，
+        // 否则条件不满足时日志里连「没装」都看不到。
+        install_mediadrm_hook(api, env);
         if (needs_display_lazy_hook()) {
             try_lazy_spoof_display_modes();
         }
