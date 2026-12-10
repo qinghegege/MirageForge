@@ -21,7 +21,33 @@ fn parse_fingerprint_type_tags(fp: &str) -> Option<(&str, &str)> {
 }
 
 pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
-    let mut lines: Vec<String> = Vec::with_capacity(160);
+    let mut lines: Vec<String> = Vec::with_capacity(192);
+
+    // 5'. 标识符层（编译期派生，conf 里落成品值）
+    //     属性行（ro.serialno 等）插在 CUSTOM_PROPS 之前，保证用户自定义属性拥有最终优先级；
+    //     META: / IDENT: / VFS: 段行统一追加到文件末尾，供 Companion 解析。
+    let mut ident_prop_lines: Vec<String> = Vec::new();
+    let mut ident_block_lines: Vec<String> = Vec::new();
+    if route.ident {
+        let host_cmdline = crate::fs_atomic::read_file_str("/proc/cmdline");
+        let ident_lines = crate::identifiers::compile_ident_lines(
+            tpl,
+            &route.pkg_name,
+            &route.ident_enabled,
+            &route.ident_seed,
+            &route.ident_rotate,
+            &route.ident_surface,
+            "hook",
+            host_cmdline.trim_end(),
+        );
+        for l in ident_lines {
+            if l.starts_with("META:") || l.starts_with("IDENT:") || l.starts_with("VFS:") {
+                ident_block_lines.push(l);
+            } else {
+                ident_prop_lines.push(l);
+            }
+        }
+    }
 
     // 仅用于模板结构化表单字段：空字符串不输出（严格 0 改动）
     let push_kv = |out: &mut Vec<String>, k: &str, v: &str| {
@@ -32,7 +58,8 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
         }
     };
 
-    let prop_mode = if route.build {
+    let ident_prop = route.ident && route.ident_surface.split(',').any(|s| s == "prop");
+    let prop_mode = if route.build || ident_prop {
         sanitize_prop_mode(&route.prop_mode)
     } else {
         "hook".into()
@@ -66,7 +93,11 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     push_kv(&mut lines, "META:ENABLE_CPU", if route.cpu { "1" } else { "0" });
     push_kv(&mut lines, "META:ENABLE_MEM", if route.mem { "1" } else { "0" });
     push_kv(&mut lines, "META:ENABLE_VFS_NODES", if route.vfs_nodes { "1" } else { "0" });
-    push_kv(&mut lines, "META:ENABLE_MOUNT_NS", if any_vfs && route.mount_ns { "1" } else { "0" });
+    push_kv(
+        &mut lines,
+        "META:ENABLE_MOUNT_NS",
+        if (any_vfs || route.ident) && route.mount_ns { "1" } else { "0" },
+    );
     push_kv(&mut lines, "META:ENABLE_PROBE", if route.probe { "1" } else { "0" });
     push_kv(
         &mut lines,
@@ -148,6 +179,10 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     }
 
     // 4. 系统属性与 Java Build 反射表（严格仅输出模板实际填写的字段 + 原样自定义属性池）
+    // 标识符属性面先落，CUSTOM_PROPS 在其后 → 用户自定义属性拥有最终优先级；
+    // 放在 BUILD 判定之外，保证「只开标识符层、关 Build 面」时属性面依然输出。
+    lines.extend(ident_prop_lines.drain(..));
+
     if route.build {
         push_kv(&mut lines, "BUILD:MODEL", &tpl.model);
         push_kv(&mut lines, "BUILD:BRAND", &tpl.brand);
@@ -320,6 +355,9 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
             append_custom_block(&mut lines, &route.overrides.custom_props);
         }
     }
+
+    // 标识符段收尾（META:ENABLE_IDENT / IDENT:* / VFS:IDENT_FILE_*）
+    lines.extend(ident_block_lines);
 
     lines.join("\n") + "\n"
 }

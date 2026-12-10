@@ -24,5 +24,9 @@ rm -rf /data/local/tmp/.st_ns 2>/dev/null
 # 3. 初始化配置目录并拉起统一守护中枢（flock 单实例守卫 + 私有 UDS IPC + inotify 监听）
 if [ -x "$CLI" ]; then
   "$CLI" init >/dev/null 2>&1
+
+  # 3.1 标识符轮换：仅对 identRotate=boot 的路由重新派生种子并重编译 conf
+  "$CLI" ident rotate --rotate boot >/dev/null 2>&1
+
   nohup "$CLI" daemon >/dev/null 2>&1 &
 fi

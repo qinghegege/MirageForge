@@ -113,7 +113,8 @@ NativePropSpoofStats apply_cow_prop_spoof(
     FILE *(*orig_fopen_fn)(const char *, const char *),
     int (*orig_fclose_fn)(FILE *)) {
     NativePropSpoofStats stats{};
-    if (!g_cfg.build.enabled || !orig_find_fn || g_cfg.build.prop_map.empty()) {
+    if ((!g_cfg.build.enabled && !g_cfg.ident.enabled) || !orig_find_fn ||
+        g_cfg.build.prop_map.empty()) {
         return stats;
     }
 

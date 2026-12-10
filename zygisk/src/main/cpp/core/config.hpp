@@ -267,7 +267,25 @@ struct VfsModuleConfig {
 };
 
 // ============================================================================
+// 微模块 3.5：标识符层（serial / IMEI / MAC / android_id / boot_id / DRM …）
+// 与 build 面解耦：META:ENABLE_IDENT=1 时属性和文件面独立生效
+// ============================================================================
+struct IdentModuleConfig {
+    bool enabled = false;
+    bool java_hook = false;
+
+    std::unordered_map<std::string, std::string> prop_map;   // 属性面（ro.serialno …）
+    std::unordered_map<std::string, std::string> val_map;    // IDENT:* 成品值
+    std::vector<std::pair<std::string, std::string>> files;  // 文件面（路径 -> 内容）
+
+    bool any_enabled() const noexcept { return enabled; }
+    bool has_effective_file_work() const noexcept { return enabled && !files.empty(); }
+
+};
+
+// ============================================================================
 // 微模块 4：幻境探针与崩溃捕获配置
+// ============================================================================
 // ============================================================================
 struct ProbeModuleConfig {
     bool enabled = false;
@@ -281,6 +299,7 @@ struct ModularConfig {
     BuildModuleConfig    build;
     GraphicsModuleConfig gl;
     VfsModuleConfig      vfs;
+    IdentModuleConfig    ident;
     ProbeModuleConfig    probe;
 
     bool has_effective_vfs_work() const noexcept {
@@ -289,11 +308,18 @@ struct ModularConfig {
     }
 
     bool is_any_enabled() const noexcept {
-        return build.enabled || gl.enabled || vfs.any_enabled() || probe.enabled;
+        return build.enabled || gl.enabled || vfs.any_enabled() || ident.enabled || probe.enabled;
+    }
+
+    bool has_effective_ident_file_work() const noexcept {
+        return ident.has_effective_file_work();
     }
 };
 
 extern ModularConfig g_cfg;
+
+// URL-Safe Base64 解码（无 padding），与 Rust 侧 base64_url_encode 对应
+bool mirage_b64_decode(const std::string &in, std::string &out) noexcept;
 
 // 通用工具函数
 std::string read_module_prop_version();

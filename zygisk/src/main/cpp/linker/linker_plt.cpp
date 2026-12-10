@@ -400,6 +400,9 @@ void run_direct_got_patches(const std::vector<ElfAddrRange> &app_exec_ranges) {
 
 // 精确判断是否存在可挂载/可合成的 VFS 文件节点任务（排除仅涉及 uname 系统调用的字段）
 bool has_effective_vfs_file_work() noexcept {
+    if (g_cfg.ident.has_effective_file_work()) {
+        return true;
+    }
     if (g_cfg.vfs.enable_cpu &&
         (g_cfg.vfs.cpu_cores > 0 || !g_cfg.vfs.cpu_hardware.empty() || !g_cfg.vfs.cpu_clusters_spec.empty())) {
         return true;

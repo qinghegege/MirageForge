@@ -286,6 +286,15 @@ pub struct DeviceTemplate {
     #[serde(rename = "KERNEL_VERSION", default)]
     pub kernel_version: String,
 
+    // 标识符成型参数：序列号前缀 / IMEI TAC / MAC OUI。
+    // 留空表示由 seed 摘要自行生成合法值（conf 中会标注 IDENT:DERIVED_*=1）。
+    #[serde(rename = "IDENT_SERIAL_PREFIX", default)]
+    pub ident_serial_prefix: String,
+    #[serde(rename = "IDENT_IMEI_TAC", default)]
+    pub ident_imei_tac: String,
+    #[serde(rename = "IDENT_MAC_OUI", default)]
+    pub ident_mac_oui: String,
+
     // 自定义属性池：编译时 100% 原样保留用户写入的所有 key=value（含 =0）
     #[serde(rename = "CUSTOM_PROPS", default)]
     pub custom_props: String,
@@ -360,6 +369,16 @@ struct AppRouteDe {
     #[serde(rename = "processRules", default)]
     process_rules: String,
     #[serde(default)]
+    ident: bool,
+    #[serde(rename = "identSeed", default)]
+    ident_seed: String,
+    #[serde(rename = "identRotate", default)]
+    ident_rotate: Option<String>,
+    #[serde(rename = "identSurface", default)]
+    ident_surface: Option<String>,
+    #[serde(rename = "identEnabled", default)]
+    ident_enabled: Option<String>,
+    #[serde(default)]
     overrides: AppOverrides,
 }
 
@@ -396,8 +415,27 @@ pub struct AppRoute {
     pub process_scope: String,
     #[serde(rename = "processRules", default, skip_serializing_if = "String::is_empty")]
     pub process_rules: String,
+    /// 标识符伪装总开关：开启后按 (seed, pkg) 派生 serial / IMEI / MAC / android_id 等
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ident: bool,
+    /// 32 字节十六进制派生种子（每应用独立，不落 host 明文）
+    #[serde(rename = "identSeed", default, skip_serializing_if = "String::is_empty")]
+    pub ident_seed: String,
+    /// 轮换策略：off（默认，永久稳定）/ boot（每次开机重派生）
+    #[serde(rename = "identRotate", default, skip_serializing_if = "String::is_empty")]
+    pub ident_rotate: String,
+    /// 生效可见面：prop / vfs / hook 的 CSV 子集
+    #[serde(rename = "identSurface", default, skip_serializing_if = "String::is_empty")]
+    pub ident_surface: String,
+    /// 启用的标识符 CSV（见 identifiers::IDENT_KEYS）
+    #[serde(rename = "identEnabled", default, skip_serializing_if = "String::is_empty")]
+    pub ident_enabled: String,
     #[serde(default, skip_serializing_if = "AppOverrides::is_empty")]
     pub overrides: AppOverrides,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl From<AppRouteDe> for AppRoute {
@@ -446,6 +484,11 @@ impl From<AppRouteDe> for AppRoute {
             mount_ns: raw.mount_ns,
             process_scope,
             process_rules: raw.process_rules,
+            ident: raw.ident,
+            ident_seed: raw.ident_seed,
+            ident_rotate: raw.ident_rotate.unwrap_or_default(),
+            ident_surface: raw.ident_surface.unwrap_or_default(),
+            ident_enabled: raw.ident_enabled.unwrap_or_default(),
             overrides: raw.overrides,
         };
         route.normalize();
@@ -455,9 +498,27 @@ impl From<AppRouteDe> for AppRoute {
 
 impl AppRoute {
     pub fn normalize(&mut self) {
+        // 标识符层先规范化：它的可见面会影响属性引擎与命名空间开关的判定
+        self.ident_seed = crate::identifiers::sanitize_seed(&self.ident_seed);
+        self.ident_rotate = crate::identifiers::sanitize_rotate(&self.ident_rotate);
+        self.ident_surface = crate::identifiers::sanitize_surface(&self.ident_surface);
+        self.ident_enabled = crate::identifiers::sanitize_ident_enabled(&self.ident_enabled);
+        // seed 缺失 / 启用列表为空时整体落回关闭，绝不半开
+        if self.ident_seed.is_empty() || self.ident_enabled.is_empty() {
+            self.ident = false;
+        }
+        if !self.ident {
+            self.ident_surface.clear();
+        }
+        let ident_prop = self.ident && self.ident_surface.split(',').any(|s| s == "prop");
+        let ident_vfs = self.ident && self.ident_surface.split(',').any(|s| s == "vfs");
+
         self.prop_mode = sanitize_prop_mode(&self.prop_mode);
         if !self.build {
-            self.prop_mode = "hook".into();
+            // 只开标识符层时同样需要属性引擎：保留用户指定模式，不强制降级 hook
+            if !ident_prop {
+                self.prop_mode = "hook".into();
+            }
             self.sdk_spoof = false;
         }
         self.cow_prop = self.build && self.prop_mode == "cow";
@@ -466,7 +527,8 @@ impl AppRoute {
             self.gpu_mode = "safe".into();
         }
         self.vfs = self.cpu || self.mem || self.vfs_nodes;
-        if !self.vfs {
+        // 标识符的 prop / vfs 面都靠私有命名空间承载：此时不能因为「无 CPU/内存节点」就关掉 mountNs
+        if !self.vfs && !ident_prop && !ident_vfs {
             self.mount_ns = false;
         }
         if !self.build && !self.gl {
@@ -477,11 +539,22 @@ impl AppRoute {
         }
         self.process_scope = sanitize_process_scope(&self.process_scope);
         self.process_rules = sanitize_process_rules(&self.process_rules);
+
+        // vfs 面必须有私有命名空间承载，否则伪造文件无处安放
+        if ident_vfs && !self.mount_ns {
+            self.ident_surface = self
+                .ident_surface
+                .split(',')
+                .filter(|s| *s != "vfs")
+                .collect::<Vec<_>>()
+                .join(",");
+        }
+
         self.overrides.normalize();
     }
 
     pub fn is_any_enabled(&self) -> bool {
-        self.build || self.gl || self.cpu || self.mem || self.vfs_nodes || self.probe
+        self.build || self.gl || self.cpu || self.mem || self.vfs_nodes || self.probe || self.ident
     }
 }
 
@@ -523,6 +596,17 @@ pub struct AutoSpoofConfig {
     pub process_scope: String,
     #[serde(rename = "excludePackages", default)]
     pub exclude_packages: Vec<String>,
+    /// 自动托管是否同时派生标识符（新应用按包名确定性派生，无需手填 seed）
+    #[serde(default)]
+    pub ident: bool,
+    #[serde(rename = "identSurface", default = "default_ident_surface")]
+    pub ident_surface: String,
+    #[serde(rename = "identEnabled", default)]
+    pub ident_enabled: String,
+}
+
+fn default_ident_surface() -> String {
+    "prop,vfs".into()
 }
 
 impl Default for AutoSpoofConfig {
@@ -542,6 +626,9 @@ impl Default for AutoSpoofConfig {
             refresh_rate: 0,
             process_scope: "smart".into(),
             exclude_packages: Vec::new(),
+            ident: false,
+            ident_surface: "prop,vfs".into(),
+            ident_enabled: String::new(),
         }
     }
 }
@@ -570,6 +657,8 @@ impl AutoSpoofConfig {
             .collect();
         self.exclude_packages.sort();
         self.exclude_packages.dedup();
+        self.ident_surface = crate::identifiers::sanitize_surface(&self.ident_surface);
+        self.ident_enabled = crate::identifiers::sanitize_ident_enabled(&self.ident_enabled);
     }
 
     pub fn build_route_for(&self, pkg: &str) -> AppRoute {
@@ -592,6 +681,11 @@ impl AutoSpoofConfig {
             mount_ns: self.mount_ns,
             process_scope: self.process_scope.clone(),
             process_rules: String::new(),
+            ident: self.ident,
+            ident_seed: crate::identifiers::auto_seed(pkg),
+            ident_rotate: String::new(),
+            ident_surface: self.ident_surface.clone(),
+            ident_enabled: self.ident_enabled.clone(),
             overrides: AppOverrides::default(),
         };
         r.normalize();

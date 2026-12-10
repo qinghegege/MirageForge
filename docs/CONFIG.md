@@ -68,14 +68,30 @@
 
 当应用仅启用 `cow` 或 `mount_ns` 属性且未启用图形、高刷 / HDR、Binder 路由、系统调用级 VFS Hook 或探针时，`postAppSpecialize` 完成后直接触发 `DLCLOSE_MODULE_LIBRARY`，从 `/proc/self/maps` 彻底卸载自身 `.so`。
 
+### 2.6 标识符层 (`ident`)
+
+在设备面（Build / prop / GL / VFS 节点）之外，单独一层「各类标识符」，按**可见面**分派到已有引擎，全部值在 Rust 侧编译期派生后落进 `<pkg>.conf`（详见 [标识符层设计](IDENT.md)）：
+
+| 可见面 | 承载引擎 | 典型标识符 | 脏页 |
+| :--- | :--- | :--- | :--- |
+| `prop` | 现有三引擎（推荐 `mount_ns`） | `ro.serialno`、`ro.boot.wifimacaddr`、`ro.ril.oem.imei` | `mount_ns` 下 0 KB |
+| `vfs` | 私有 tmpfs stage + 只读 bind | `/proc/cmdline`、`/proc/sys/kernel/random/boot_id`、`/sys/class/net/*/address` | 文件页，不计 `Private_Dirty` |
+| `hook` | 进程内 Java hook | `TelephonyManager`、`Settings.Secure`、`WifiInfo`、GAID/OAID | 与挂载无关 |
+
+* 派生：`SHA-256(seed ‖ 0x00 ‖ pkg ‖ 0x00 ‖ label)`，每应用独立 seed，每标识符独立 label；同应用恒定、跨应用互异。
+* 开关：`ident` 默认关闭；关闭时编译产物与 1.4.0 完全一致（零残留）。
+* 轮换：`identRotate=boot` 的路由由 `service.sh` 开机执行 `mirageforge_cli ident rotate --rotate boot` 重新派生。
+* `vfs` 面只需 `mount_ns=1`（不再要求开启 CPU/内存节点）；未开启时 `identSurface` 会自动剔除 `vfs`，避免在宿主留下节点。
+* 只开标识符层、关掉 `build` 时，`propMode` 仍保留用户指定值（如 `mount_ns`），不会被强制降级为 `hook`。
+
 ---
 
 ## 3. 路由表格式 (`routes.db`)
 
-v1.4.0 使用 19 列 `|` 分隔格式（自动无损向上迁移 6 / 13 / 16 列旧表）：
+标识符层启用后使用 **20 列** `|` 分隔格式（自动无损向上迁移 6 / 13 / 16 / 19 列旧表）：
 
 ```text
-pkg|tplId|build|gl|vfs|probe|sdkSpoof|refreshRate|mountNs|cowProp|cpu|mem|vfsNodes|propMode|hdrSpoof|overridesB64|gpuMode|processScope|processRulesB64
+pkg|tplId|build|gl|vfs|probe|sdkSpoof|refreshRate|mountNs|cowProp|cpu|mem|vfsNodes|propMode|hdrSpoof|overridesB64|gpuMode|processScope|processRulesB64|identB64
 ```
 
 | 列索引 | 字段 | 取值说明 |
@@ -91,6 +107,7 @@ pkg|tplId|build|gl|vfs|probe|sdkSpoof|refreshRate|mountNs|cowProp|cpu|mem|vfsNod
 | 16 | `gpuMode` | `safe` / `full` |
 | 17 | `processScope` | `smart` / `main_only` / `all` / `custom` |
 | 18 | `processRulesB64` | URL-Safe Base64 编码的自定义进程规则串（如 `+:game,-:push`） |
+| 19 | `identB64` | URL-Safe Base64 的 `{"s":seed,"r":rotate,"u":surface,"e":enabled}`；为空表示标识符层关闭 |
 
 ---
 
@@ -102,6 +119,9 @@ pkg|tplId|build|gl|vfs|probe|sdkSpoof|refreshRate|mountNs|cowProp|cpu|mem|vfsNod
 * **图形与计算段**：独立的 `GLES:*`、`VULKAN:*` 与 `OPENCL:*`（`DEVICE_NAME`、`VENDOR`、`PLATFORM_NAME`、`VERSION`、`DRIVER_VERSION`、`VENDOR_ID`、`COMPUTE_UNITS`、`MAX_CLOCK_MHZ`）。
 * **硬件拓扑段 (`VFS:*`)**：`CPU_HARDWARE`、`CPU_CORES`、`CPU_MAX_FREQ`、`CPU_CLUSTERS`、`RAM_GB`、`DDR_TYPE`、`DDR_VENDOR`、`SOC_ID`、`SOC_MACHINE`、`KERNEL_RELEASE`、`KERNEL_VERSION`。
 * **Java 反射段 (`BUILD:*` / `VERSION:*`)** 与 **系统属性段（无前缀）**：仅输出模板显式填写的字段及自定义属性池内容（自动过滤 DPI 键，并在 `FORCE_SPOOF_SDK=0` 时过滤 SDK / Release 键）。
+* **标识符段 (`IDENT:*`)**：`ENABLE_IDENT`（在 `META:` 段）、`SEED_HEX`、`ENABLED`、`SERIAL`、`IMEI`、`MEID`、`MAC_WLAN0/ETH0/BT`、`ANDROID_ID`、`BOOT_ID`、`GAID`、`OAID`、`SUBSCRIBER_ID`、`SIM_SERIAL`、`APPSET_ID`、`GSF_ID`、`DRM_ID`、`RANDID`，以及 `DERIVED_*` 标注（表示该值由摘要生成而非模板显式指定）。
+* **标识符属性面**：`ro.serialno` / `ro.boot.serialno` / `ro.boot.wifimacaddr` / `ro.boot.btmacaddr` / `ro.ril.oem.imei*` 等无前缀属性行，插在 `CUSTOM_PROPS` **之前**，保证用户自定义属性拥有最终优先级。
+* **标识符文件面**：`VFS:IDENT_FILE_<n>=<绝对路径>|<b64 原始内容>`，由 Companion 在私有命名空间用 stage 文件只读 bind 覆盖。
 
 ---
 
@@ -129,6 +149,14 @@ su -c "mirageforge_cli route set flar2.devcheck vivo_x200_pro \
   --cpu 1 --mem 1 --vfs-nodes 1 --mount-ns 1 \
   --process-scope smart --fps 120 --restart"
 su -c "mirageforge_cli route remove flar2.devcheck --restart"
+
+# 标识符层（serial / IMEI / MAC / android_id / boot_id …）
+su -c "mirageforge_cli route set flar2.devcheck vivo_x200_pro \
+  --build 1 --gl 0 --vfs 1 --mount-ns 1 --prop-mode mount_ns \
+  --ident 1 --ident-surface prop,vfs --ident-rotate off \
+  --ident-enabled serial,imei,mac_wlan0,android_id,boot_id --restart"
+su -c "mirageforge_cli ident show flar2.devcheck [--json]"
+su -c "mirageforge_cli ident rotate --rotate boot"
 
 # 宿主硬件探测、一键克隆与模板分享码
 su -c "mirageforge_cli device-info --json"

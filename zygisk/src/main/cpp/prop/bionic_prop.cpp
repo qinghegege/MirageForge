@@ -129,7 +129,8 @@ bool is_interesting_unmapped_prop(const char *name) noexcept {
 }
 
 bool is_hook_override_mode() noexcept {
-    return g_cfg.build.enabled && (g_cfg.build.effective_prop_mode == PropSpoofMode::HOOK);
+    return (g_cfg.build.enabled || g_cfg.ident.enabled) &&
+           (g_cfg.build.effective_prop_mode == PropSpoofMode::HOOK);
 }
 
 struct ReadCbCtx {
@@ -215,13 +216,14 @@ void init_bionic_prop_symbols() {
 
 bool needs_prop_plt_hooks() noexcept {
     if (g_cfg.probe.enabled) return true;
-    return g_cfg.build.enabled &&
+    return (g_cfg.build.enabled || g_cfg.ident.enabled) &&
            (g_cfg.build.effective_prop_mode == PropSpoofMode::HOOK) &&
            !g_cfg.build.prop_map.empty();
 }
 
 void prepare_bionic_prop_map_defaults() {
-    if (!g_cfg.build.enabled) return;
+    // 标识符层同样需要走默认值补全与 SDK 过滤（其属性行已并入 prop_map）
+    if (!g_cfg.build.enabled && !g_cfg.ident.enabled) return;
 
     if (g_cfg.gl.max_refresh_rate >= 90) {
         std::string fps_s = std::to_string(g_cfg.gl.max_refresh_rate);
@@ -253,7 +255,7 @@ void prepare_bionic_prop_map_defaults() {
 }
 
 void freeze_bionic_prop_arena() {
-    if (!g_cfg.build.enabled ||
+    if ((!g_cfg.build.enabled && !g_cfg.ident.enabled) ||
         g_cfg.build.effective_prop_mode != PropSpoofMode::HOOK ||
         g_cfg.build.prop_map.empty()) {
         return;

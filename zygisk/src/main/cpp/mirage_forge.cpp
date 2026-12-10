@@ -149,10 +149,10 @@ public:
         if (g_cfg.vfs.enable_cpu || g_cfg.vfs.enable_vfs_nodes) {
             init_vfs_clusters_lightweight();
         }
-        if (g_cfg.build.enabled || g_cfg.probe.enabled) {
+        if (g_cfg.build.enabled || g_cfg.ident.enabled || g_cfg.probe.enabled) {
             init_bionic_prop_symbols();
         }
-        if (g_cfg.build.enabled) {
+        if (g_cfg.build.enabled || g_cfg.ident.enabled) {
             prepare_bionic_prop_map_defaults();
         }
         if (g_cfg.gl.enabled) {
@@ -161,10 +161,12 @@ public:
             if (g_cfg.gl.has_any_opencl()) init_opencl_symbols();
         }
 
-        const bool want_prop_ns = (g_cfg.build.enabled &&
+        // 标识符层复用属性引擎：只开 IDENT 也走 MountNS，保持属性区 0 脏页
+        const bool want_prop_ns = ((g_cfg.build.enabled || g_cfg.ident.enabled) &&
                                    g_cfg.build.prop_mode == PropSpoofMode::MOUNT_NS &&
                                    !g_cfg.build.prop_map.empty());
-        const bool want_vfs_ns  = (has_effective_vfs_file_work() && g_cfg.vfs.enable_mount_ns);
+        const bool want_vfs_ns  = ((has_effective_vfs_file_work() || g_cfg.ident.has_effective_file_work()) &&
+                                   g_cfg.vfs.enable_mount_ns);
 
         // 1. Phase 1：系统属性 MountNS（preAppSpecialize 同步挂载并立刻 MAP_SHARED 钉入地址空间）
         MountNsExecSummary prop_ns_sum = request_prop_mount_ns_in_pre_specialize(fd);
@@ -178,7 +180,7 @@ public:
         final_prop_inserted_ = 0;
         status_diag_ = prop_ns_sum.diag;
 
-        if (g_cfg.build.enabled && !g_cfg.build.prop_map.empty()) {
+        if ((g_cfg.build.enabled || g_cfg.ident.enabled) && !g_cfg.build.prop_map.empty()) {
             g_cfg.build.effective_prop_mode = g_cfg.build.prop_mode;
 
             if (g_cfg.build.effective_prop_mode == PropSpoofMode::MOUNT_NS) {
@@ -230,8 +232,10 @@ public:
 
         write_full(fd, &has_pre_status, sizeof(has_pre_status));
         write_full(fd, &req_chan_mask, sizeof(req_chan_mask));
-        write_str(fd, g_cfg.build.enabled ? prop_mode_to_str(g_cfg.build.prop_mode) : "off");
-        write_str(fd, g_cfg.build.enabled ? prop_mode_to_str(g_cfg.build.effective_prop_mode) : "off");
+        write_str(fd, (g_cfg.build.enabled || g_cfg.ident.enabled)
+                          ? prop_mode_to_str(g_cfg.build.prop_mode) : "off");
+        write_str(fd, (g_cfg.build.enabled || g_cfg.ident.enabled)
+                          ? prop_mode_to_str(g_cfg.build.effective_prop_mode) : "off");
         write_full(fd, &final_prop_verified_, sizeof(final_prop_verified_));
         write_full(fd, &final_prop_inserted_, sizeof(final_prop_inserted_));
         write_full(fd, &pre_zero_res, sizeof(pre_zero_res));
@@ -273,7 +277,7 @@ public:
         if (need_resident_hooks_) {
             init_linker_symbols();
             scan_and_commit_plt_hooks();
-        } else if (!g_cfg.build.enabled ||
+        } else if ((!g_cfg.build.enabled && !g_cfg.ident.enabled) ||
                    (g_cfg.build.build_map.empty() && g_cfg.build.version_map.empty())) {
             api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
         }

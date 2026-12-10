@@ -104,7 +104,9 @@ MountNsExecSummary request_vfs_mount_ns_in_post_specialize(int vfs_fd) {
         return summary;
     };
 
-    if (vfs_fd < 0 || !g_cfg.has_effective_vfs_work() || !g_cfg.vfs.enable_mount_ns) {
+    if (vfs_fd < 0 ||
+        !(g_cfg.has_effective_vfs_work() || g_cfg.ident.has_effective_file_work()) ||
+        !g_cfg.vfs.enable_mount_ns) {
         return send_skip("vfs_ns_disabled");
     }
 
@@ -170,6 +172,30 @@ MountNsExecSummary request_vfs_mount_ns_in_post_specialize(int vfs_fd) {
         canonical_to_idx[canonical] = vfs_jobs.size();
         vfs_jobs.push_back(std::move(job));
     };
+
+    // 标识符文件面：内容由 Rust CLI 编译期生成，这里只负责落 stage + 只读 bind
+    auto add_static_file_job = [&](const std::string &path, const std::string &content) {
+        if (content.empty()) return;
+        if (access(path.c_str(), F_OK) != 0) return;
+        char resolved[PATH_MAX];
+        std::string canonical =
+            (realpath(path.c_str(), resolved) != nullptr) ? std::string(resolved) : path;
+        if (canonical_to_idx.count(canonical) != 0) return;
+        if (vfs_jobs.size() >= kMaxVfsMountJobs) return;
+        VfsMountJob job{};
+        job.path = canonical;
+        job.content = content;
+        job.live_kind = LIVE_NODE_NONE;
+        job.param_a = 0;
+        job.param_b = 0;
+        job.aliases.push_back(canonical);
+        if (path != canonical) job.aliases.push_back(path);
+        canonical_to_idx[canonical] = vfs_jobs.size();
+        vfs_jobs.push_back(std::move(job));
+    };
+    if (g_cfg.ident.enabled) {
+        for (const auto &f : g_cfg.ident.files) add_static_file_job(f.first, f.second);
+    }
 
     if (g_cfg.vfs.enable_cpu) {
         add_vfs_node("/proc/cpuinfo");

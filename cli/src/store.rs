@@ -151,6 +151,39 @@ impl StoreEngine {
                     .map(|s| sanitize_process_rules(&s))
                     .unwrap_or_default();
 
+                // 第 20 列（v5）：标识符层；旧表缺失时整体保持关闭
+                let (ident, ident_seed, ident_rotate, ident_surface, ident_enabled) =
+                    match parts.get(19).filter(|s| !s.is_empty()) {
+                        Some(b64) => {
+                            let parsed = base64_url_decode(b64).and_then(|b| {
+                                serde_json::from_slice::<serde_json::Value>(&b).ok()
+                            });
+                            match parsed {
+                                Some(j) => (
+                                    true,
+                                    j.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    j.get("r").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    j.get("u").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    j.get("e").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                ),
+                                None => (
+                                    false,
+                                    String::new(),
+                                    String::new(),
+                                    String::new(),
+                                    String::new(),
+                                ),
+                            }
+                        }
+                        None => (
+                            false,
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                        ),
+                    };
+
                 let mut r = AppRoute {
                     pkg_name: parts[0].to_string(),
                     tpl_id: parts[1].to_string(),
@@ -170,6 +203,11 @@ impl StoreEngine {
                     mount_ns: parts.get(8).copied() == Some("1"),
                     process_scope,
                     process_rules,
+                    ident,
+                    ident_seed,
+                    ident_rotate,
+                    ident_surface,
+                    ident_enabled,
                     overrides,
                 };
                 r.normalize();
@@ -281,7 +319,7 @@ impl StoreEngine {
 
         let mut r_lines = Vec::with_capacity(self.routes.len() + 1);
         r_lines.push(format!(
-            "# MirageForge v{} Routes Table (v4 19-col)",
+            "# MirageForge v{} Routes Table (v5 20-col)",
             self.meta.version
         ));
         for r in self.routes.values() {
@@ -296,8 +334,20 @@ impl StoreEngine {
             } else {
                 base64_url_encode(r.process_rules.as_bytes())
             };
+            // 第 20 列：标识符层（seed / 轮换 / 可见面 / 启用列表），关闭时留空
+            let ident_b64 = if r.ident {
+                let payload = serde_json::json!({
+                    "s": r.ident_seed,
+                    "r": r.ident_rotate,
+                    "u": r.ident_surface,
+                    "e": r.ident_enabled,
+                });
+                base64_url_encode(payload.to_string().as_bytes())
+            } else {
+                String::new()
+            };
             r_lines.push(format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 r.pkg_name,
                 r.tpl_id,
                 if r.build { "1" } else { "0" },
@@ -316,7 +366,8 @@ impl StoreEngine {
                 ovr_b64,
                 r.gpu_mode,
                 r.process_scope,
-                rules_b64
+                rules_b64,
+                ident_b64
             ));
         }
         write_file_atomic(ROUTES_DB, &(r_lines.join("\n") + "\n"), 0o600);
@@ -364,6 +415,15 @@ impl StoreEngine {
         if !is_safe_token(&route.pkg_name) || !self.templates.contains_key(&route.tpl_id) {
             return false;
         }
+        // 开启标识符层但未提供种子：现场生成 32 字节随机种子（每应用独立）
+        if route.ident && crate::identifiers::sanitize_seed(&route.ident_seed).is_empty() {
+            let seed = crate::identifiers::random_seed_hex();
+            route.ident_seed = if seed.is_empty() {
+                crate::identifiers::auto_seed(&route.pkg_name)
+            } else {
+                seed
+            };
+        }
         route.normalize();
         let pkg = route.pkg_name.clone();
         if route.is_any_enabled() {
@@ -389,6 +449,50 @@ impl StoreEngine {
             Self::stop_package(pkg);
         }
         ok
+    }
+
+    /// 轮换指定策略的种子（rotate=boot 时由 service.sh 开机调用）
+    pub fn rotate_ident_seeds(&mut self, rotate_filter: &str) -> usize {
+        let mut rotated = 0usize;
+        for r in self.routes.values_mut() {
+            if r.ident && r.ident_rotate == rotate_filter {
+                let s = crate::identifiers::random_seed_hex();
+                if !s.is_empty() {
+                    r.ident_seed = s;
+                    rotated += 1;
+                }
+            }
+        }
+        if rotated > 0 {
+            let _ = self.save_all_and_compile();
+        }
+        rotated
+    }
+
+    /// 只读展示某应用编译出的标识符（与 conf 同源，不写盘）
+    pub fn ident_report(&self, pkg: &str) -> Option<Vec<(String, String)>> {
+        let r = self.routes.get(pkg)?;
+        let tpl = self.templates.get(&r.tpl_id)?;
+        let host_cmdline = crate::fs_atomic::read_file_str("/proc/cmdline");
+        let lines = crate::identifiers::compile_ident_lines(
+            tpl,
+            &r.pkg_name,
+            &r.ident_enabled,
+            &r.ident_seed,
+            &r.ident_rotate,
+            &r.ident_surface,
+            "hook",
+            host_cmdline.trim_end(),
+        );
+        let mut out = Vec::new();
+        for l in lines {
+            if let Some((k, v)) = l.split_once('=') {
+                if let Some(key) = k.strip_prefix("IDENT:") {
+                    out.push((key.to_string(), v.to_string()));
+                }
+            }
+        }
+        Some(out)
     }
 
     pub fn stop_package(pkg: &str) {

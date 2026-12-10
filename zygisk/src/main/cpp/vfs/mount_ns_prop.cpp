@@ -54,7 +54,8 @@ MountNsExecSummary request_prop_mount_ns_in_pre_specialize(int fd) {
         return summary;
     };
 
-    bool want_prop_ns = (g_cfg.build.enabled && g_cfg.build.prop_mode == PropSpoofMode::MOUNT_NS);
+    bool want_prop_ns = ((g_cfg.build.enabled || g_cfg.ident.enabled) &&
+                         g_cfg.build.prop_mode == PropSpoofMode::MOUNT_NS);
     if (fd < 0 || !want_prop_ns || !orig_system_property_find || g_cfg.build.prop_map.empty()) {
         return send_skip("prop_ns_disabled");
     }

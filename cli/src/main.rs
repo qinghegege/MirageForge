@@ -9,6 +9,7 @@ mod compiler;
 mod daemon;
 mod device_info;
 mod fs_atomic;
+mod identifiers;
 mod ipc;
 mod models;
 mod probe;
@@ -794,6 +795,21 @@ fn main() {
                 }
                 overrides.normalize();
 
+                // 标识符层（默认关闭；开启后按 seed + 包名派生 serial / IMEI / MAC / android_id 等）
+                let ident = parse_bool_val(get_opt(&args, "--ident", "0"));
+                let ident_seed = find_opt(&args, "--ident-seed")
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+                let ident_rotate =
+                    identifiers::sanitize_rotate(get_opt(&args, "--ident-rotate", "off"));
+                let ident_surface =
+                    identifiers::sanitize_surface(get_opt(&args, "--ident-surface", "prop,vfs"));
+                let ident_enabled = identifiers::sanitize_ident_enabled(get_opt(
+                    &args,
+                    "--ident-enabled",
+                    "",
+                ));
+
                 let mut route = AppRoute {
                     pkg_name: args[3].clone(),
                     tpl_id: args[4].clone(),
@@ -813,8 +829,22 @@ fn main() {
                     mount_ns: parse_bool_val(mount_ns_str),
                     process_scope,
                     process_rules,
+                    ident,
+                    ident_seed,
+                    ident_rotate,
+                    ident_surface,
+                    ident_enabled,
                     overrides,
                 };
+                // 未提供种子时先补齐再规范化：normalize 会把「缺种子的 ident」整体落回关闭
+                if route.ident && identifiers::sanitize_seed(&route.ident_seed).is_empty() {
+                    let s = identifiers::random_seed_hex();
+                    route.ident_seed = if s.is_empty() {
+                        identifiers::auto_seed(&route.pkg_name)
+                    } else {
+                        s
+                    };
+                }
                 route.normalize();
                 let restart = has_flag(&args, "--restart");
                 let ok = store.set_route(route, restart);
@@ -831,6 +861,41 @@ fn main() {
                 }
             } else {
                 process::exit(1);
+            }
+        }
+        "ident" => {
+            let sub = args.get(2).map(|s| s.as_str()).unwrap_or("show");
+            match sub {
+                "show" if args.len() >= 4 => {
+                    let pkg = args[3].as_str();
+                    match store.ident_report(pkg) {
+                        Some(list) if !list.is_empty() => {
+                            if json_mode {
+                                let map: std::collections::BTreeMap<String, String> =
+                                    list.into_iter().collect();
+                                println!(
+                                    "{}",
+                                    serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())
+                                );
+                            } else {
+                                println!("=== {} 标识符 ({} 项) ===", pkg, list.len());
+                                for (k, v) in list {
+                                    println!("  {:<16} {}", k, v);
+                                }
+                            }
+                        }
+                        _ => {
+                            println!("(该应用未启用标识符层，或模板/种子缺失)");
+                        }
+                    }
+                }
+                "rotate" => {
+                    // 仅 rotate=boot 的路由参与（service.sh 开机调用）
+                    let filter = get_opt(&args, "--rotate", "boot");
+                    let n = store.rotate_ident_seeds(&filter);
+                    println!("{{\"ok\":true,\"rotated\":{}}}", n);
+                }
+                _ => process::exit(1),
             }
         }
         "probe" => {

@@ -153,6 +153,8 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
         else if (k == "META:FORCE_SPOOF_SDK")  g_cfg.build.force_spoof_sdk = (v == "1");
         else if (k == "META:REFRESH_RATE")     g_cfg.gl.max_refresh_rate = std::atoi(v.c_str());
         else if (k == "META:ENABLE_MOUNT_NS")  g_cfg.vfs.enable_mount_ns = (v == "1");
+        else if (k == "META:ENABLE_IDENT")     g_cfg.ident.enabled = (v == "1");
+        else if (k == "META:IDENT_JAVA_HOOK")  g_cfg.ident.java_hook = (v == "1");
     }
 
     if (!has_granular_vfs && legacy_vfs_on) {
@@ -165,7 +167,8 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
     if (!has_prop_mode && legacy_cow_on) {
         g_cfg.build.prop_mode = PropSpoofMode::COW;
     }
-    if (!g_cfg.build.enabled) {
+    // 标识符层允许在 build 面关闭时单独启用属性引擎，此时不强制降级 hook
+    if (!g_cfg.build.enabled && !g_cfg.ident.enabled) {
         g_cfg.build.prop_mode = PropSpoofMode::HOOK;
         g_cfg.build.force_spoof_sdk = false;
     }
@@ -224,7 +227,24 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
             continue;
         }
 
+        // 标识符段：IDENT:<KEY>=<成品值>
+        if (k.rfind("IDENT:", 0) == 0) {
+            if (g_cfg.ident.enabled) g_cfg.ident.val_map[k.substr(6)] = v;
+            continue;
+        }
+
         if (k.rfind("VFS:", 0) == 0) {
+            // 标识符文件面：VFS:IDENT_FILE_<n>=<绝对路径>|<url-safe b64 内容>
+            if (k.rfind("VFS:IDENT_FILE_", 0) == 0 && g_cfg.ident.enabled) {
+                size_t bar = v.find('|');
+                if (bar != std::string::npos) {
+                    std::string raw;
+                    if (mirage_b64_decode(v.substr(bar + 1), raw)) {
+                        g_cfg.ident.files.emplace_back(v.substr(0, bar), std::move(raw));
+                    }
+                }
+                continue;
+            }
             if (!g_cfg.vfs.any_enabled()) continue;
             if (k == "VFS:CPU_HARDWARE")        g_cfg.vfs.cpu_hardware = v;
             else if (k == "VFS:CPU_ARCH")       g_cfg.vfs.cpu_arch = v;
@@ -243,12 +263,12 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
             continue;
         }
 
-        if (!g_cfg.build.enabled) continue;
+        if (!g_cfg.build.enabled && !g_cfg.ident.enabled) continue;
 
-        if (k.rfind("BUILD:", 0) == 0) {
+        if (g_cfg.build.enabled && k.rfind("BUILD:", 0) == 0) {
             // 严格按显式配置反射，绝不静默联动覆写 SKU / ODM_SKU 等未填写字段
             g_cfg.build.build_map[k.substr(6)] = v;
-        } else if (k.rfind("VERSION:", 0) == 0) {
+        } else if (g_cfg.build.enabled && k.rfind("VERSION:", 0) == 0) {
             std::string v_field = k.substr(8);
             if (!g_cfg.build.force_spoof_sdk &&
                 (v_field == "SDK_INT" || v_field == "DEVICE_INITIAL_SDK_INT" ||
@@ -257,7 +277,7 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
             }
             g_cfg.build.version_map[v_field] = v;
         } else {
-            if (!g_cfg.build.force_spoof_sdk &&
+            if (g_cfg.build.enabled && !g_cfg.build.force_spoof_sdk &&
                 (k.find("build.version.sdk") != std::string::npos ||
                  k.find("build.version.release") != std::string::npos ||
                  k.find("first_api_level") != std::string::npos ||
@@ -265,9 +285,40 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
                  k.find("version.codename") != std::string::npos)) {
                 continue;
             }
-            g_cfg.build.prop_map[k] = v;
+            auto &prop_pool = g_cfg.build.enabled ? g_cfg.build.prop_map : g_cfg.ident.prop_map;
+            prop_pool[k] = v;
         }
     }
+
+    // 标识符属性面并入属性引擎：mount_ns 下与 build 面共用同一份属性区副本
+    if (g_cfg.ident.enabled && !g_cfg.ident.prop_map.empty()) {
+        for (const auto &kv : g_cfg.ident.prop_map) {
+            g_cfg.build.prop_map[kv.first] = kv.second;
+        }
+    }
+}
+
+bool mirage_b64_decode(const std::string &in, std::string &out) noexcept {
+    auto val = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '-' || c == '+') return 62;
+        if (c == '_' || c == '/') return 63;
+        return -1;
+    };
+    out.clear();
+    uint32_t buf = 0;
+    int bits = 0;
+    for (char c : in) {
+        if (c == '=' || c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+        int v = val(c);
+        if (v < 0) { out.clear(); return false; }
+        buf = (buf << 6) | static_cast<uint32_t>(v);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out.push_back(static_cast<char>((buf >> bits) & 0xFFu)); }
+    }
+    return !out.empty();
 }
 
 bool write_full(int fd, const void *buf, size_t len) noexcept {
