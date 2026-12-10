@@ -331,9 +331,33 @@ public:
         if (will_hook_binder) {
             install_binder_tx_router(api, env);
         }
-        // 无条件调用：内部自行判断并输出 DRM_NEED 诊断，
-        // 否则条件不满足时日志里连「没装」都看不到。
-        install_mediadrm_hook(api, env);
+        // DRM 只能在安全时机安装：install 内部会对 android.media.MediaDrm
+        // 做 FindClass，而在 postAppSpecialize 这么早的阶段强制加载该类会触发
+        // DRM 服务初始化，实测导致目标应用启动即崩溃（8 秒内重启 6 次）。
+        // 因此这里只报告「条件是否满足」，不做任何类加载；真正安装另行安排时机。
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            const char *why = "ok";
+            if (!g_cfg.ident.enabled) {
+                why = "ident_off";
+            } else if (!g_cfg.ident.java_hook) {
+                why = "hook_off";
+            } else {
+                auto en = g_cfg.ident.val_map.find("ENABLED");
+                if (en == g_cfg.ident.val_map.end()) {
+                    why = "no_enabled_key";
+                } else if (en->second.find("drm_id") == std::string::npos) {
+                    why = "drm_not_enabled";
+                } else {
+                    auto v = g_cfg.ident.val_map.find("DRM_ID");
+                    if (v == g_cfg.ident.val_map.end()) {
+                        why = "no_drm_value";
+                    } else if (v->second.size() != 64) {
+                        why = "drm_len_bad";
+                    }
+                }
+            }
+            emit_probe("DRM_NEED", "state", why);
+        }
         if (needs_display_lazy_hook()) {
             try_lazy_spoof_display_modes();
         }
