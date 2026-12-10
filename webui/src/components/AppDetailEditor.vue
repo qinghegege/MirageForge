@@ -41,8 +41,7 @@ import {
   type AppRoute,
   type GpuSpoofMode,
   type ProcessScope,
-  type PropSpoofMode,
-} from '../store/mirageStore';
+  type PropSpoofMode, saveTemplateViaCli } from '../store/mirageStore';
 
 const props = defineProps<{
   app: InstalledAppInfo | null;
@@ -309,6 +308,15 @@ async function handleTemplateSelect(tplId: string) {
     await updateAppRouteViaCli(pkg, null, false);
     showToast(`已恢复 ${props.app.appLabel} 为原生环境 (0 改动)`);
     return;
+  }
+
+  // hub 模板只存在于 WebUI，CLI 的模板库里没有它。
+  // 直接 route set 会因为模板缺失整体失败，所以先把模板落进 CLI 再设路由。
+  if (!mirageStore.templates[tplId]) {
+    const fromHub = (mirageStore.hubTemplates || []).find((t) => t.id === tplId);
+    if (fromHub) {
+      await saveTemplateViaCli(fromHub);
+    }
   }
 
   const existing = mirageStore.appRoutes[pkg];
