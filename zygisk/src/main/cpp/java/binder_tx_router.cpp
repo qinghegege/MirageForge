@@ -370,9 +370,16 @@ jboolean hook_BinderProxy_transactNative(
     ScopedHookGuard guard;
     if (!guard || env->ExceptionCheck()) return ok;
 
-    if (hit_aid && binder_proxy_has_desc(env, thiz, "android.content.IContentProvider")) {
-        handle_settings_call_reply(env, replyObj);
-        return ok;
+    if (hit_aid) {
+        const bool desc_ok = binder_proxy_has_desc(env, thiz, "android.content.IContentProvider");
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("AID_CALL", desc_ok ? "IContentProvider" : "other_desc",
+                       "code=" + std::to_string(code));
+        }
+        if (desc_ok) {
+            handle_settings_call_reply(env, replyObj);
+            return ok;
+        }
     }
     if (hit_tel && binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
         handle_telephony_string_reply(env, replyObj, "IMEI");
@@ -536,7 +543,10 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
         return;
     }
     auto it = g_cfg.ident.val_map.find("ANDROID_ID");
-    if (it == g_cfg.ident.val_map.end() || it->second.size() != 16) return;
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 16) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) emit_probe("AID_SKIP", "no_value", "");
+        return;
+    }
 
     jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
@@ -548,10 +558,19 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
 
     env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
     jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
-    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+    if (env->ExceptionCheck() || ex_code != 0) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0))
+            emit_probe("AID_SKIP", "exception", std::to_string(ex_code));
+        restore();
+        return;
+    }
 
     auto bundle = env->CallObjectMethod(replyObj, g_mid_parcel_read_bundle, nullptr);
-    if (env->ExceptionCheck() || !bundle) { restore(); return; }
+    if (env->ExceptionCheck() || !bundle) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) emit_probe("AID_SKIP", "no_bundle", "");
+        restore();
+        return;
+    }
 
     jstring key = env->NewStringUTF("value");
     auto cur = static_cast<jstring>(env->CallObjectMethod(bundle, g_mid_bundle_get_str, key));
@@ -559,15 +578,23 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
         env->ExceptionClear(); env->DeleteLocalRef(key); restore(); return;
     }
     if (!cur) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) emit_probe("AID_SKIP", "no_value_key", "");
         env->DeleteLocalRef(key); restore(); return;
     }
     const char *cstr = env->GetStringUTFChars(cur, nullptr);
     bool match = is_hex16(cstr);
+    std::string dbg_val = cstr ? std::string(cstr) : std::string();
     if (cstr) env->ReleaseStringUTFChars(cur, cstr);
-    env->DeleteLocalRef(cur);
     if (!match) {
-        env->DeleteLocalRef(key); restore(); return;
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("AID_SKIP", "value_shape", dbg_val);
+        }
+        env->DeleteLocalRef(cur);
+        env->DeleteLocalRef(key);
+        restore();
+        return;
     }
+    env->DeleteLocalRef(cur);
 
     jstring fake = env->NewStringUTF(it->second.c_str());
     env->CallVoidMethod(bundle, g_mid_bundle_put_str, key, fake);
