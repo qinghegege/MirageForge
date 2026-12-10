@@ -116,6 +116,8 @@ export interface AppRoute {
   mem: boolean;
   vfsNodes: boolean;
   probe: boolean;
+  /** 标识符层：serial / IMEI / MAC / android_id / boot_id 等，仅对本应用生效 */
+  ident?: boolean;
   sdkSpoof: boolean;
   hdrSpoof: boolean;
   refreshRate: number;
