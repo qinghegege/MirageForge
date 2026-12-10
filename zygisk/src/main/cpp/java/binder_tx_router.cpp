@@ -312,6 +312,7 @@ bool telephony_request_is_ident(JNIEnv *env, jobject dataObj) {
 
     env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, static_cast<jint>(0));
     auto token = static_cast<jstring>(env->CallObjectMethod(dataObj, g_mid_parcel_read_str));
+    const bool has_token = (token != nullptr);
     if (token) env->DeleteLocalRef(token);
     jint slot = env->CallIntMethod(dataObj, g_mid_parcel_read_int);
     auto pkg = static_cast<jstring>(env->CallObjectMethod(dataObj, g_mid_parcel_read_str));
@@ -326,6 +327,14 @@ bool telephony_request_is_ident(JNIEnv *env, jobject dataObj) {
 
     env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, saved);
     if (env->ExceptionCheck()) env->ExceptionClear();
+
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("TEL_SHAPE", "data",
+                   "saved=" + std::to_string(saved) +
+                   " slot=" + std::to_string(slot) +
+                   " pkg=" + (ok ? "ok" : "no") +
+                   " token=" + std::string(has_token ? "y" : "n"));
+    }
     return ok;
 }
 
