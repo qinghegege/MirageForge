@@ -541,7 +541,31 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
         return;
     }
     if (!orig_val) {
-        restore_reply(); // 原本为 null 就不动
+        if (allow_forge) {
+            // 无权限时 service 常返回 null 而不是抛异常，这种也要给出伪装值。
+            const char *fk = (val_key && val_key[0]) ? val_key : "IMEI";
+            auto itn = g_cfg.ident.val_map.find(fk);
+            if (itn != g_cfg.ident.val_map.end() && !itn->second.empty()) {
+                jstring fake = env->NewStringUTF(itn->second.c_str());
+                if (!env->ExceptionCheck() && fake) {
+                    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+                    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+                    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+                    env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake);
+                    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+                    env->DeleteLocalRef(fake);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+                        emit_probe("IDENT_NULL_FORGED", fk, itn->second);
+                    }
+                    return;
+                }
+                if (fake) env->DeleteLocalRef(fake);
+                env->ExceptionClear();
+            }
+        }
+        restore_reply(); // 原本为 null 且不允许伪造：不动
         return;
     }
     const char *orig_c = env->GetStringUTFChars(orig_val, nullptr);
@@ -610,8 +634,6 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_gaid = needs_gaid_route();
     const bool hit_appset = needs_appset_route();
     if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid && !hit_gaid && !hit_appset, 1)) {
-        // 探针开启时记录尚未识别的接口，用来发现 GSF / OAID / DRM 的真实走法
-        if (__builtin_expect(g_cfg.probe.enabled, 0)) probe_unknown_interface(env, thiz);
         return ok;
     }
 
@@ -686,6 +708,9 @@ jboolean hook_BinderProxy_transactNative(
         handle_pm_has_system_feature_reply(env, dataObj, replyObj);
         return ok;
     }
+
+    // 所有已知路由都未命中时才记录，用于发现 GSF / OAID / DRM 的真实接口
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) probe_unknown_interface(env, thiz);
     return ok;
 }
 
