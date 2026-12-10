@@ -107,6 +107,12 @@ MountNsExecSummary request_prop_mount_ns_in_pre_specialize(int fd) {
         }
     }
 
+    // App 进程尚未映射、但 /dev/__properties__ 下真实存在的 context 文件
+    // （serialno_prop / radio_prop / vendor_default_prop 等）。
+    // 这些文件不会被 VMA 扫描命中，若不单独覆盖，App 按需读取时仍是真值。
+    std::unordered_map<std::string,
+                       std::vector<std::pair<std::string, std::string>>> extra_ctx;
+
     if (!missing.empty() && !vmas.empty()) {
         PropertyInfoContextResolver resolver;
         bool has_res = resolver.load_and_verify();
@@ -124,7 +130,11 @@ MountNsExecSummary request_prop_mount_ns_in_pre_specialize(int fd) {
                 std::string ctx = resolver.resolve_context(mk.first);
                 if (!ctx.empty()) {
                     auto it = ctx_to_idx.find(ctx);
-                    if (it != ctx_to_idx.end()) ti = it->second;
+                    if (it != ctx_to_idx.end()) {
+                        ti = it->second;
+                    } else {
+                        extra_ctx[ctx].emplace_back(mk.first, mk.second);
+                    }
                 } else if (def_idx < vmas.size()) {
                     ti = def_idx;
                 }
@@ -146,6 +156,17 @@ MountNsExecSummary request_prop_mount_ns_in_pre_specialize(int fd) {
         }
         if (access(tgt.c_str(), F_OK) != 0) continue;
         prop_jobs.push_back({vmas[i], std::move(tgt), std::move(grouped[i])});
+    }
+
+    // 追加未映射 context 的独立 job：Companion 以 root 打开原始文件、patch 后只读 bind，
+    // 不依赖 App 侧能否读取该 context。文件不存在时 Companion 会自行跳过。
+    for (auto &ec : extra_ctx) {
+        if (prop_jobs.size() >= kMaxPropMountJobs) break;
+        std::string tgt = "/dev/__properties__/" + ec.first;
+        PropAreaVmaInfo fake{};
+        fake.vma_path = tgt;
+        fake.ctx_name = ec.first;
+        prop_jobs.push_back({fake, std::move(tgt), std::move(ec.second)});
     }
 
     if (prop_jobs.empty()) {
