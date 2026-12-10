@@ -197,7 +197,9 @@ pub fn sanitize_surface(raw: &str) -> String {
         .filter(|s| raw.split(',').map(|x| x.trim()).any(|x| x.eq_ignore_ascii_case(s)))
         .collect();
     if kept.is_empty() {
-        kept = vec!["prop", "vfs"];
+        // 默认只开属性面：文件面挂载会改变 /sys、/proc 下的真实节点，
+        // 部分 ROM（尤其 Android 15+）上更容易触发目标应用异常，需显式开启。
+        kept = vec!["prop"];
     }
     kept.join(",")
 }
@@ -711,34 +713,19 @@ pub fn compile_ident_lines(
         push(&mut lines, "IDENT:RANDID", &randid);
     }
 
-    // ---- 属性可见面：与 IDENT 值同源的 prop，交给现有 prop 引擎（mount_ns / cow / hook） ----
+    // ---- 属性可见面 ----
+    // 安全约束：只覆写「真机上一定已存在」的键（ro.serialno / ro.boot.*），
+    // 绝不注入自造键（如 ro.ident.*），否则属性区 trie 需要新插入节点，
+    // 布局对不上会损坏整块属性区，表现为目标应用秒退/黑屏。
     if csv_contains(surface_csv, "prop") && !serial.is_empty() {
         push(&mut lines, "ro.serialno", &serial);
         push(&mut lines, "ro.boot.serialno", &serial);
-        push(&mut lines, "ro.boot.baseband.serialno", &serial);
-        push(&mut lines, "persist.sys.serialno", &serial);
-        push(&mut lines, "ro.kernel.androidboot.serialno", &serial);
-        push(&mut lines, "ro.boot.hardware.serial", &serial);
     }
     if csv_contains(surface_csv, "prop") && !mac_wlan0.is_empty() {
         push(&mut lines, "ro.boot.wifimacaddr", &mac_wlan0);
-        push(&mut lines, "ro.wifi.macaddr", &mac_wlan0);
-        push(&mut lines, "persist.vendor.wifi.mac", &mac_wlan0);
-        push(&mut lines, "ro.vendor.wifi.mac", &mac_wlan0);
     }
     if csv_contains(surface_csv, "prop") && !mac_bt.is_empty() {
         push(&mut lines, "ro.boot.btmacaddr", &mac_bt);
-        push(&mut lines, "ro.bluetooth.macaddr", &mac_bt);
-        push(&mut lines, "persist.vendor.bt.mac", &mac_bt);
-    }
-    if csv_contains(surface_csv, "prop") && !imei.is_empty() {
-        push(&mut lines, "ro.ril.oem.imei", &imei);
-        push(&mut lines, "ro.ril.oem.imei1", &imei);
-        push(&mut lines, "persist.radio.imei", &imei);
-        push(&mut lines, "gsm.sim.imei", &imei);
-    }
-    if csv_contains(surface_csv, "prop") && !android_id.is_empty() {
-        push(&mut lines, "ro.ident.android_id", &android_id);
     }
 
     // ---- 文件可见面：VFS:IDENT_FILE_<n>=<路径>|<b64 原始内容> ----
@@ -753,9 +740,8 @@ pub fn compile_ident_lines(
             *idx += 1;
         };
 
-        if let Some(cl) = cmdline.as_deref() {
-            push_file("/proc/cmdline", &format!("{}\n", cl), &mut lines, &mut idx);
-        }
+        // /proc/cmdline 整体覆写风险高（部分库会解析 androidboot.*），默认不做
+        let _ = cmdline;
         if !boot_id.is_empty() {
             push_file(
                 "/proc/sys/kernel/random/boot_id",
