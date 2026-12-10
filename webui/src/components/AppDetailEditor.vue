@@ -111,7 +111,7 @@ function onIdentRowPointerUp() {
   }
 }
 
-async function onIdentSave(payload: { enabled: string; custom: string }) {
+async function onIdentSave(payload: { enabled: string; custom: string; javaHook: boolean }) {
   if (!props.app || !currentRoute.value) return;
   const draft: AppRoute = {
     ...currentRoute.value,
@@ -119,6 +119,7 @@ async function onIdentSave(payload: { enabled: string; custom: string }) {
     mountNs: true,
     identEnabled: payload.enabled,
     identCustom: payload.custom,
+    identJavaHook: payload.javaHook,
   };
   await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
   showIdentSheet.value = false;

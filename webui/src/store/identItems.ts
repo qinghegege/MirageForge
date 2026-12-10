@@ -100,5 +100,7 @@ export function buildIdentState(on: Record<string, boolean>, vals: Record<string
   const custom = IDENT_ITEMS.filter((i) => (vals[i.key] || '').trim())
     .map((i) => `${i.key}=${vals[i.key].trim()}`)
     .join('\n');
-  return { enabled: enabled.join(','), custom };
+  // 只要 Hook 组里有任意一项开启，就必须装 Hook 引擎（Binder/Java 拦截）
+  const javaHook = IDENT_HOOK_ITEMS.some((i) => on[i.key]);
+  return { enabled: enabled.join(','), custom, javaHook };
 }

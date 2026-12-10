@@ -818,6 +818,8 @@ fn main() {
                     identifiers::sanitize_ident_custom(get_opt(&args, "--ident-custom", ""))
                 };
 
+                let ident_java_hook = parse_bool_val(get_opt(&args, "--ident-java-hook", "0"));
+
                 let mut route = AppRoute {
                     pkg_name: args[3].clone(),
                     tpl_id: args[4].clone(),
@@ -843,6 +845,7 @@ fn main() {
                     ident_surface,
                     ident_enabled,
                     ident_custom,
+                    ident_java_hook,
                     overrides,
                 };
                 // 未提供种子时先补齐再规范化：normalize 会把「缺种子的 ident」整体落回关闭

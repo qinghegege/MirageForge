@@ -380,6 +380,8 @@ struct AppRouteDe {
     ident_enabled: Option<String>,
     #[serde(rename = "identCustom", default)]
     ident_custom: Option<String>,
+    #[serde(rename = "identJavaHook", default)]
+    ident_java_hook: Option<bool>,
     #[serde(default)]
     overrides: AppOverrides,
 }
@@ -435,6 +437,9 @@ pub struct AppRoute {
     /// 手动指定的标识符（多行 KEY=VALUE，KEY 取 SERIAL/IMEI/MAC_WLAN0/... 等）；留空则按种子派生
     #[serde(rename = "identCustom", default, skip_serializing_if = "String::is_empty")]
     pub ident_custom: String,
+    /// 是否安装进程内 Hook 引擎（Binder/Java 拦截）。勾选 Hook 组时由前端开启
+    #[serde(rename = "identJavaHook", default, skip_serializing_if = "is_false")]
+    pub ident_java_hook: bool,
     #[serde(default, skip_serializing_if = "AppOverrides::is_empty")]
     pub overrides: AppOverrides,
 }
@@ -495,6 +500,7 @@ impl From<AppRouteDe> for AppRoute {
             ident_surface: raw.ident_surface.unwrap_or_default(),
             ident_enabled: raw.ident_enabled.unwrap_or_default(),
             ident_custom: raw.ident_custom.unwrap_or_default(),
+            ident_java_hook: raw.ident_java_hook.unwrap_or(false),
             overrides: raw.overrides,
         };
         route.normalize();
@@ -694,6 +700,7 @@ impl AutoSpoofConfig {
             ident_surface: self.ident_surface.clone(),
             ident_enabled: self.ident_enabled.clone(),
             ident_custom: String::new(),
+            ident_java_hook: false,
             overrides: AppOverrides::default(),
         };
         r.normalize();

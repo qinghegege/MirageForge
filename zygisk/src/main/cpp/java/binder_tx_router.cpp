@@ -28,6 +28,7 @@ jint g_tx_get_memory_info    = -1;
 jint g_tx_has_system_feature = -1;
 jint g_tx_get_imei_for_slot  = -1;
 jint g_tx_get_device_id      = -1;
+jint g_tx_get_serial_for_pkg = -1;
 
 // 通用 Parcel / BinderProxy JNI 引用
 jclass    g_cls_parcel               = nullptr;
@@ -283,9 +284,9 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
-void handle_telephony_imei_reply(JNIEnv *env, jobject replyObj) {
-    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str) return;
-    auto it = g_cfg.ident.val_map.find("IMEI");
+void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
+    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str || !val_key) return;
+    auto it = g_cfg.ident.val_map.find(val_key);
     if (it == g_cfg.ident.val_map.end() || it->second.empty()) return;
 
     jint orig_reply_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
@@ -331,7 +332,7 @@ void handle_telephony_imei_reply(JNIEnv *env, jobject replyObj) {
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
     } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-        emit_probe("IDENT_IMEI", "IPhoneSubInfo", it->second);
+        emit_probe(val_key, "IPhoneSubInfo", it->second);
     }
 }
 
@@ -349,15 +350,18 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_tel = (needs_telephony_ident_route() &&
                           ((g_tx_get_imei_for_slot > 0 && code == g_tx_get_imei_for_slot) ||
                            (g_tx_get_device_id > 0 && code == g_tx_get_device_id)));
-    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel, 1)) {
+    const bool hit_serial = (needs_serial_ident_route() &&
+                             g_tx_get_serial_for_pkg > 0 && code == g_tx_get_serial_for_pkg);
+    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_serial, 1)) {
         return ok;
     }
 
     ScopedHookGuard guard;
     if (!guard || env->ExceptionCheck()) return ok;
 
-    if (hit_tel && binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
-        handle_telephony_imei_reply(env, replyObj);
+    if ((hit_tel || hit_serial) &&
+        binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
+        handle_telephony_string_reply(env, replyObj, hit_serial ? "SERIAL" : "IMEI");
         return ok;
     }
     if (hit_am && binder_proxy_has_desc(env, thiz, "android.app.IActivityManager")) {
@@ -496,7 +500,9 @@ bool init_telephony_ident_route(JNIEnv *env) {
                                         "TRANSACTION_getImeiForSlot");
     jint tx_legacy = resolve_stub_tx_code(env, "com/android/internal/telephony/IPhoneSubInfo$Stub",
                                           "TRANSACTION_getDeviceId");
-    if (tx_slot <= 0 && tx_legacy <= 0) return false;
+    jint tx_serial = resolve_stub_tx_code(env, "com/android/internal/telephony/IPhoneSubInfo$Stub",
+                                          "TRANSACTION_getSerialForPackage");
+    if (tx_slot <= 0 && tx_legacy <= 0 && tx_serial <= 0) return false;
 
     if (!g_jstr_iphone_sub_info) {
         jstring local_s = env->NewStringUTF("com.android.internal.telephony.IPhoneSubInfo");
@@ -511,6 +517,7 @@ bool init_telephony_ident_route(JNIEnv *env) {
 
     g_tx_get_imei_for_slot = tx_slot;
     g_tx_get_device_id = tx_legacy;
+    g_tx_get_serial_for_pkg = tx_serial;
     return true;
 }
 
@@ -529,16 +536,24 @@ bool needs_pm_feature_binder_route() noexcept {
 }
 
 bool needs_telephony_ident_route() noexcept {
-    if (!g_cfg.ident.enabled) return false;
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
     return it->second.find("imei") != std::string::npos ||
            it->second.find("meid") != std::string::npos;
 }
 
+// Build.getSerial() 走 IPhoneSubInfo.getSerialForPackage，与 IMEI 同一条 Binder 路径
+bool needs_serial_ident_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("serial") != std::string::npos;
+}
+
 bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
-           needs_telephony_ident_route();
+           needs_telephony_ident_route() || needs_serial_ident_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -549,7 +564,8 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
 
     bool am_ready = needs_am_mem_binder_route() && init_am_meminfo_route(env);
     bool pm_ready = needs_pm_feature_binder_route() && init_pm_feature_route(env);
-    bool tel_ready = needs_telephony_ident_route() && init_telephony_ident_route(env);
+    bool tel_ready = (needs_telephony_ident_route() || needs_serial_ident_route()) &&
+                     init_telephony_ident_route(env);
     if (!am_ready && !pm_ready && !tel_ready) return false;
 
     JNINativeMethod method = {

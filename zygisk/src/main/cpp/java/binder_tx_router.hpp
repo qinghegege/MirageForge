@@ -18,6 +18,7 @@ extern std::atomic<bool> g_binder_pm_hooked;
 bool needs_am_mem_binder_route() noexcept;
 bool needs_pm_feature_binder_route() noexcept;
 bool needs_telephony_ident_route() noexcept;
+bool needs_serial_ident_route() noexcept;
 bool needs_binder_tx_router() noexcept;
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env);

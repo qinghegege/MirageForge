@@ -78,7 +78,7 @@ import {
 const props = defineProps<{ enabledText: string; customText: string }>();
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'save', payload: { enabled: string; custom: string }): void;
+  (e: 'save', payload: { enabled: string; custom: string; javaHook: boolean }): void;
 }>();
 
 const mountItems = IDENT_MOUNT_ITEMS;

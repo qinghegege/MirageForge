@@ -152,7 +152,7 @@ impl StoreEngine {
                     .unwrap_or_default();
 
                 // 第 20 列（v5）：标识符层；旧表缺失时整体保持关闭
-                let (ident, ident_seed, ident_rotate, ident_surface, ident_enabled, ident_custom) =
+                let (ident, ident_seed, ident_rotate, ident_surface, ident_enabled, ident_custom, ident_java_hook) =
                     match parts.get(19).filter(|s| !s.is_empty()) {
                         Some(b64) => {
                             let parsed = base64_url_decode(b64).and_then(|b| {
@@ -166,6 +166,7 @@ impl StoreEngine {
                                     j.get("u").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     j.get("e").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     j.get("c").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    j.get("jh").and_then(|x| x.as_bool()).unwrap_or(false),
                                 ),
                                 None => (
                                     false,
@@ -174,6 +175,7 @@ impl StoreEngine {
                                     String::new(),
                                     String::new(),
                                     String::new(),
+                                    false,
                                 ),
                             }
                         }
@@ -184,6 +186,7 @@ impl StoreEngine {
                             String::new(),
                             String::new(),
                             String::new(),
+                            false,
                         ),
                     };
 
@@ -212,6 +215,7 @@ impl StoreEngine {
                     ident_surface,
                     ident_enabled,
                     ident_custom,
+                    ident_java_hook,
                     overrides,
                 };
                 r.normalize();
@@ -346,6 +350,7 @@ impl StoreEngine {
                     "u": r.ident_surface,
                     "e": r.ident_enabled,
                     "c": r.ident_custom,
+                    "jh": r.ident_java_hook,
                 });
                 base64_url_encode(payload.to_string().as_bytes())
             } else {
