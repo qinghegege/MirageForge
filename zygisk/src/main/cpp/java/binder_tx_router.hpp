@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <jni.h>
+#include <sys/types.h>
 #include "zygisk.hpp"
 
 namespace mirage {
