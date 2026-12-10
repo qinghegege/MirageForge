@@ -787,36 +787,9 @@ pub fn compile_ident_lines(
                 &mut idx,
             );
         }
-        if !mac_wlan0.is_empty() {
-            push_file(
-                "/sys/class/net/wlan0/address",
-                &format!("{}\n", mac_wlan0),
-                &mut lines,
-                &mut idx,
-            );
-            push_file(
-                "/sys/devices/virtual/net/wlan0/address",
-                &format!("{}\n", mac_wlan0),
-                &mut lines,
-                &mut idx,
-            );
-        }
-        if !mac_eth0.is_empty() {
-            push_file(
-                "/sys/class/net/eth0/address",
-                &format!("{}\n", mac_eth0),
-                &mut lines,
-                &mut idx,
-            );
-        }
-        if !mac_bt.is_empty() {
-            push_file(
-                "/sys/class/bluetooth/hci0/address",
-                &format!("{}\n", mac_bt),
-                &mut lines,
-                &mut idx,
-            );
-        }
+        // MAC 地址改由 Binder 层（IWifiManager / IBluetooth）改写，
+        // 不再挂载 sysfs 节点：挂载点越多，进程启动越容易被打断。
+        let _ = (&mac_wlan0, &mac_eth0, &mac_bt);
     }
 
     lines

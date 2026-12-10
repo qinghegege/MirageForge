@@ -223,6 +223,11 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     if route.ident && route.ident_java_hook {
         lines.push("META:IDENT_JAVA_HOOK=1".to_string());
     }
+    // 只有 Boot ID 走文件面（单文件挂载），其余标识符一律走 Binder/属性面。
+    // 之前一次挂 5 个 sysfs 节点导致应用启动失败，现在只保留 boot_id 一个。
+    if route.ident && route.ident_enabled.contains("boot_id") {
+        lines.push("META:IDENT_VFS=1".to_string());
+    }
     lines.extend(ident_prop_lines.drain(..));
 
     if route.build {

@@ -39,6 +39,8 @@ jmethodID g_mid_parcel_set_pos       = nullptr;
 jmethodID g_mid_parcel_set_size      = nullptr;
 jmethodID g_mid_parcel_read_int      = nullptr;
 jmethodID g_mid_parcel_data_size     = nullptr;
+jmethodID g_mid_parcel_marshall       = nullptr;
+jmethodID g_mid_parcel_unmarshall     = nullptr;
 jmethodID g_mid_parcel_read_str      = nullptr;
 jmethodID g_mid_parcel_enforce_iface = nullptr;
 jmethodID g_mid_parcel_write_no_ex   = nullptr;
@@ -327,6 +329,102 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
+// 在 Parcel 原始字节里定位 MAC 字符串并等长替换。
+// MAC 固定 17 字符，UTF-16 与 UTF-8 两种编码都覆盖，替换后字节数不变，
+// Parcel 内部的偏移与长度字段全部保持有效——这是处理 WifiInfo 这类
+// 字段极多的 Parcelable 时唯一不会写坏结构的做法。
+bool mac_at_utf16(const uint8_t *p, size_t avail) noexcept {
+    if (avail < 34) return false;
+    for (size_t i = 0; i < 17; ++i) {
+        uint8_t lo = p[i * 2];
+        uint8_t hi = p[i * 2 + 1];
+        if (hi != 0) return false;
+        if (i % 3 == 2) {
+            if (lo != ':') return false;
+        } else if (!((lo >= '0' && lo <= '9') || (lo >= 'a' && lo <= 'f') || (lo >= 'A' && lo <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool mac_at_utf8(const uint8_t *p, size_t avail) noexcept {
+    if (avail < 17) return false;
+    for (size_t i = 0; i < 17; ++i) {
+        uint8_t c = p[i];
+        if (i % 3 == 2) {
+            if (c != ':') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void handle_wifi_mac_by_scan(JNIEnv *env, jobject replyObj, const char *val_key) {
+    if (!replyObj || !g_mid_parcel_marshall || !g_mid_parcel_unmarshall) return;
+    auto it = g_cfg.ident.val_map.find(val_key);
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 17) return;
+
+    auto arr = static_cast<jbyteArray>(env->CallObjectMethod(replyObj, g_mid_parcel_marshall));
+    if (env->ExceptionCheck() || !arr) {
+        env->ExceptionClear();
+        if (arr) env->DeleteLocalRef(arr);
+        return;
+    }
+    jsize len = env->GetArrayLength(arr);
+    if (len <= 0 || len > 512 * 1024) {
+        env->DeleteLocalRef(arr);
+        return;
+    }
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte *>(buf.data()));
+    env->DeleteLocalRef(arr);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+
+    const std::string &fake = it->second;
+    bool changed = false;
+    for (size_t i = 0; i + 17 <= buf.size(); ++i) {
+        if (i + 34 <= buf.size() && mac_at_utf16(buf.data() + i, buf.size() - i)) {
+            for (size_t k = 0; k < 17; ++k) {
+                buf[i + k * 2]     = static_cast<uint8_t>(fake[k]);
+                buf[i + k * 2 + 1] = 0;
+            }
+            changed = true;
+            i += 33;
+            continue;
+        }
+        if (mac_at_utf8(buf.data() + i, buf.size() - i)) {
+            for (size_t k = 0; k < 17; ++k) buf[i + k] = static_cast<uint8_t>(fake[k]);
+            changed = true;
+            i += 16;
+        }
+    }
+    if (!changed) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("WIFI_SKIP", val_key, "no_mac_in_reply");
+        }
+        return;
+    }
+
+    auto out = env->NewByteArray(len);
+    if (env->ExceptionCheck() || !out) {
+        env->ExceptionClear();
+        if (out) env->DeleteLocalRef(out);
+        return;
+    }
+    env->SetByteArrayRegion(out, 0, len, reinterpret_cast<jbyte *>(buf.data()));
+    env->CallVoidMethod(replyObj, g_mid_parcel_unmarshall, out, 0, len);
+    env->DeleteLocalRef(out);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_MAC_WLAN0", "WifiInfo", fake);
+    }
+}
+
 bool is_mac_like(const std::string &v) noexcept {
     if (v.size() != 17) return false;
     for (size_t i = 0; i < v.size(); ++i) {
@@ -705,8 +803,9 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_gaid = needs_gaid_route();
     const bool hit_appset = needs_appset_route();
     const bool hit_bt = needs_mac_bt_route();
+    const bool hit_wifi = needs_mac_wlan_route();
     if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid &&
-                         !hit_gaid && !hit_appset && !hit_bt, 1)) {
+                         !hit_gaid && !hit_appset && !hit_bt && !hit_wifi, 1)) {
         return ok;
     }
 
@@ -767,6 +866,10 @@ jboolean hook_BinderProxy_transactNative(
         handle_mac_string_reply(env, replyObj, "MAC_BT");
         return ok;
     }
+    if (hit_wifi && binder_proxy_has_desc(env, thiz, "android.net.wifi.IWifiManager")) {
+        handle_wifi_mac_by_scan(env, replyObj, "MAC_WLAN0");
+        return ok;
+    }
     if (hit_gaid && binder_proxy_has_desc(
             env, thiz, "com.google.android.gms.ads.identifier.internal.IAdvertisingIdService")) {
         handle_id_parcelable_reply(env, replyObj, "GAID");
@@ -786,18 +889,6 @@ jboolean hook_BinderProxy_transactNative(
         return ok;
     }
 
-    // Wi-Fi MAC 走 WifiInfo Parcelable，字段多且顺序随版本变化，
-    // 这里只记录规模，等确认结构后再动。
-    if (__builtin_expect(g_cfg.probe.enabled, 0) &&
-        binder_proxy_has_desc(env, thiz, "android.net.wifi.IWifiManager")) {
-        emit_probe("WIFI_CALL", "IWifiManager",
-                   "code=" + std::to_string(code) +
-                   " replySize=" + std::to_string(
-                       g_mid_parcel_data_size
-                           ? env->CallIntMethod(replyObj, g_mid_parcel_data_size)
-                           : 0));
-        if (env->ExceptionCheck()) env->ExceptionClear();
-    }
     // 所有已知路由都未命中时才记录，用于发现 GSF / OAID / DRM 的真实接口
     if (__builtin_expect(g_cfg.probe.enabled, 0)) probe_unknown_interface(env, thiz);
     return ok;
@@ -851,6 +942,8 @@ bool init_binder_common_refs(JNIEnv *env) {
     g_mid_parcel_write_no_ex   = env->GetMethodID(g_cls_parcel, "writeNoException", "()V");
     g_mid_parcel_write_int     = env->GetMethodID(g_cls_parcel, "writeInt", "(I)V");
     g_mid_parcel_data_size     = env->GetMethodID(g_cls_parcel, "dataSize", "()I");
+    g_mid_parcel_marshall      = env->GetMethodID(g_cls_parcel, "marshall", "()[B");
+    g_mid_parcel_unmarshall    = env->GetMethodID(g_cls_parcel, "unmarshall", "([BII)V");
     g_mid_parcel_write_str     = env->GetMethodID(g_cls_parcel, "writeString", "(Ljava/lang/String;)V");
 
     jclass bundle_local = env->FindClass("android/os/Bundle");
@@ -1067,6 +1160,13 @@ bool init_content_provider_route(JNIEnv *env) {
 
 } // namespace
 
+bool needs_mac_wlan_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("mac_wlan0") != std::string::npos;
+}
+
 bool needs_mac_bt_route() noexcept {
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
@@ -1127,7 +1227,7 @@ bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
            needs_telephony_ident_route() || needs_serial_ident_route() ||
            needs_android_id_route() || needs_gaid_route() || needs_appset_route() ||
-           needs_mac_bt_route();
+           needs_mac_bt_route() || needs_mac_wlan_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -1146,8 +1246,9 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     const bool gaid_ready = needs_gaid_route();
     const bool appset_ready = needs_appset_route();
     const bool bt_ready = needs_mac_bt_route();
+    const bool wifi_ready = needs_mac_wlan_route();
     if (!am_ready && !pm_ready && !tel_ready && !aid_ready &&
-        !gaid_ready && !appset_ready && !bt_ready) {
+        !gaid_ready && !appset_ready && !bt_ready && !wifi_ready) {
         return false;
     }
 
