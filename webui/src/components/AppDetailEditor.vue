@@ -336,7 +336,7 @@ async function applyScenePreset(preset: 'stealth' | 'gaming' | 'full') {
 }
 
 async function updateSwitch(
-  field: 'build' | 'cpu' | 'gl' | 'mem' | 'vfsNodes' | 'mountNs' | 'hdrSpoof' | 'probe' | 'sdkSpoof',
+  field: 'build' | 'cpu' | 'gl' | 'mem' | 'vfsNodes' | 'mountNs' | 'hdrSpoof' | 'probe' | 'sdkSpoof' | 'ident',
   value: boolean
 ) {
   if (!props.app || !currentRoute.value) return;
@@ -358,6 +358,9 @@ async function updateSwitch(
     draft.gl = true;
   } else if (field === 'mountNs' && value && !draft.cpu && !draft.mem && !draft.vfsNodes) {
     draft.vfsNodes = true;
+  } else if (field === 'ident' && value) {
+    // 标识符层必须有私有挂载命名空间承载（属性区副本 + 伪文件节点）
+    draft.mountNs = true;
   }
 
   const normalized = normalizeAppRoute(draft);
@@ -809,6 +812,14 @@ function formatRuntimeTime(ts: number): string {
                 :badge="currentRoute.mountNs ? 'MountNS' : 'PLT'"
                 description="伪装 /sys/devices/system/cpu/*、cpufreq、soc0 与 GPU kgsl 硬件节点"
                 @update:model-value="(v) => updateSwitch('vfsNodes', v)"
+              />
+
+              <LeftToggleRow
+                :model-value="Boolean(currentRoute.ident)"
+                title="标识符伪装（序列号 / IMEI / MAC / android_id / boot_id）"
+                :badge="currentRoute.ident ? (currentRoute.mountNs ? 'MountNS' : '需 MountNS') : ''"
+                description="按本应用派生独立标识符，只在本进程的私有挂载命名空间生效，宿主与其他应用零改动"
+                @update:model-value="(v) => updateSwitch('ident', v)"
               />
             </div>
           </div>
