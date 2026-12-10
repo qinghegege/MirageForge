@@ -9,6 +9,10 @@ export interface IdentItem {
   label: string;
   hint: string;
   kind: IdentKind;
+  /** false = 尚未落地，UI 置灰并标注待开发，且不会被写进配置 */
+  ready: boolean;
+  /** 待开发项的原因说明，鼠标/长按可看 */
+  note?: string;
   gen: () => string;
 }
 
@@ -55,19 +59,47 @@ export function randImei(): string {
 }
 
 export const IDENT_ITEMS: IdentItem[] = [
-  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', gen: () => 'SM' + randHex(8).toUpperCase() },
-  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: '属性 + sysfs', kind: 'mount', gen: randMac },
-  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'ro.boot.btmacaddr', kind: 'mount', gen: randMac },
-  { key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/…/boot_id', kind: 'mount', gen: randUuid },
-  { key: 'ANDROID_ID', label: 'Android ID', hint: 'Settings.Secure', kind: 'hook', gen: () => randHex(16) },
-  { key: 'GAID', label: '广告 ID (GAID)', hint: 'AdvertisingIdClient', kind: 'hook', gen: randUuid },
-  { key: 'APPSET_ID', label: 'App Set ID', hint: 'AppSetIdClient', kind: 'hook', gen: randUuid },
-  { key: 'GSF_ID', label: 'GSF ID', hint: 'Gservices', kind: 'hook', gen: () => randDigits(19) },
-  { key: 'OAID', label: 'OAID', hint: '厂商 MSA', kind: 'hook', gen: randUuid },
-  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', gen: () => randHex(64) },
-  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', gen: randImei },
-  { key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', gen: () => randHex(14).toUpperCase() },
-  { key: 'RANDID', label: '随机设备 ID', hint: 'SDK 自取', kind: 'hook', gen: () => randHex(16) },
+  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', ready: true, gen: () => 'SM' + randHex(8).toUpperCase() },
+  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: 'IWifiManager', kind: 'mount', ready: true, gen: randMac },
+  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'IBluetooth', kind: 'mount', ready: true, gen: randMac },
+  {
+    key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/…/boot_id', kind: 'mount', ready: false,
+    note: '文件挂载会让目标应用启动白屏，需改为 read() 返回值改写',
+    gen: randUuid,
+  },
+  { key: 'ANDROID_ID', label: 'Android ID', hint: 'Settings.Secure', kind: 'hook', ready: true, gen: () => randHex(16) },
+  { key: 'GAID', label: '广告 ID (GAID)', hint: 'AdvertisingIdClient', kind: 'hook', ready: true, gen: randUuid },
+  {
+    key: 'APPSET_ID', label: 'App Set ID', hint: 'AppSetIdClient', kind: 'hook', ready: false,
+    note: '改写逻辑已接入，尚未在设备上验证生效',
+    gen: randUuid,
+  },
+  {
+    key: 'GSF_ID', label: 'GSF ID', hint: 'Gservices', kind: 'hook', ready: false,
+    note: '取值在 CursorWindow 共享内存中，需要 ART 层 hook',
+    gen: () => randDigits(19),
+  },
+  {
+    key: 'OAID', label: 'OAID', hint: '厂商 MSA', kind: 'hook', ready: false,
+    note: '厂商私有接口未定位',
+    gen: randUuid,
+  },
+  {
+    key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', ready: false,
+    note: 'MediaDrm 走 native 调用，需要 ART/native 层 hook',
+    gen: () => randHex(64),
+  },
+  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: randImei },
+  {
+    key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', ready: false,
+    note: '与 IMEI 共用事务码，暂无法分离返回各自的值',
+    gen: () => randHex(14).toUpperCase(),
+  },
+  {
+    key: 'RANDID', label: '随机设备 ID', hint: 'SDK 自取', kind: 'hook', ready: false,
+    note: '尚无对应拦截点',
+    gen: () => randHex(16),
+  },
 ];
 
 export const IDENT_MOUNT_ITEMS = IDENT_ITEMS.filter((i) => i.kind === 'mount');
@@ -89,18 +121,21 @@ export function parseIdentState(enabledCsv: string, customText: string) {
     if (eq > 0) cmap[line.slice(0, eq).trim().toUpperCase()] = line.slice(eq + 1).trim();
   }
   for (const it of IDENT_ITEMS) {
-    on[it.key] = set.has(it.key.toLowerCase());
+    on[it.key] = it.ready && set.has(it.key.toLowerCase());
     vals[it.key] = cmap[it.key] || '';
   }
   return { on, vals };
 }
 
 export function buildIdentState(on: Record<string, boolean>, vals: Record<string, string>) {
-  const enabled = IDENT_ITEMS.filter((i) => on[i.key]).map((i) => i.key.toLowerCase());
-  const custom = IDENT_ITEMS.filter((i) => (vals[i.key] || '').trim())
+  // 只收 ready 项：未落地的标识符绝不写进配置，避免 so 侧白白装路由
+  const pick = IDENT_ITEMS.filter((i) => i.ready && on[i.key]);
+  const enabled = pick.map((i) => i.key.toLowerCase());
+  const custom = pick
+    .filter((i) => (vals[i.key] || '').trim())
     .map((i) => `${i.key}=${vals[i.key].trim()}`)
     .join('\n');
   // 只要 Hook 组里有任意一项开启，就必须装 Hook 引擎（Binder/Java 拦截）
-  const javaHook = IDENT_HOOK_ITEMS.some((i) => on[i.key]);
+  const javaHook = pick.some((i) => i.kind === 'hook');
   return { enabled: enabled.join(','), custom, javaHook };
 }

@@ -20,15 +20,27 @@
           </span>
           <span style="font-size: 10px; opacity: 0.55">私有命名空间内覆写，不常驻 so</span>
         </div>
-        <div v-for="it in mountItems" :key="it.key" style="margin-bottom: 12px">
+        <div
+          v-for="it in mountItems"
+          :key="it.key"
+          class="ident-row"
+          :class="{ 'is-todo': !it.ready }"
+          style="margin-bottom: 12px"
+        >
           <div style="display: flex; align-items: center; gap: 10px">
             <span class="ident-row-label">{{ it.label }}</span>
             <span class="ident-row-hint">{{ it.hint }}</span>
-            <button class="ident-sw" :class="{ on: on[it.key] }" @click="toggle(it.key)">
+            <span v-if="!it.ready" class="ident-tag-todo">待开发</span>
+            <button
+              class="ident-sw"
+              :class="{ on: on[it.key] }"
+              :disabled="!it.ready"
+              @click="toggle(it.key)"
+            >
               <span class="ident-sw-knob"></span>
             </button>
           </div>
-          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
+          <div v-if="it.ready && on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
             <input v-model="vals[it.key]" class="liquid-input ident-input" placeholder="留空 = 按种子派生" />
             <button class="btn-ovr-clear tactile-press" @click="roll(it)">↻</button>
           </div>
@@ -40,15 +52,27 @@
           </span>
           <span style="font-size: 10px; opacity: 0.55">值由系统服务返回，需 Hook 引擎</span>
         </div>
-        <div v-for="it in hookItems" :key="it.key" style="margin-bottom: 12px">
+        <div
+          v-for="it in hookItems"
+          :key="it.key"
+          class="ident-row"
+          :class="{ 'is-todo': !it.ready }"
+          style="margin-bottom: 12px"
+        >
           <div style="display: flex; align-items: center; gap: 10px">
             <span class="ident-row-label">{{ it.label }}</span>
             <span class="ident-row-hint">{{ it.hint }}</span>
-            <button class="ident-sw" :class="{ on: on[it.key] }" @click="toggle(it.key)">
+            <span v-if="!it.ready" class="ident-tag-todo">待开发</span>
+            <button
+              class="ident-sw"
+              :class="{ on: on[it.key] }"
+              :disabled="!it.ready"
+              @click="toggle(it.key)"
+            >
               <span class="ident-sw-knob"></span>
             </button>
           </div>
-          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
+          <div v-if="it.ready && on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
             <input v-model="vals[it.key]" class="liquid-input ident-input" placeholder="留空 = 按种子派生" />
             <button class="btn-ovr-clear tactile-press" @click="roll(it)">↻</button>
           </div>
@@ -89,6 +113,8 @@ const on = reactive<Record<string, boolean>>(init.on);
 const vals = reactive<Record<string, string>>(init.vals);
 
 function toggle(key: string) {
+  const item = IDENT_ITEMS.find((i) => i.key === key);
+  if (!item || !item.ready) return;
   on[key] = !on[key];
 }
 function roll(it: IdentItem) {
@@ -97,7 +123,7 @@ function roll(it: IdentItem) {
 }
 function rollAll() {
   for (const it of IDENT_ITEMS) {
-    if (on[it.key]) vals[it.key] = it.gen();
+    if (it.ready && on[it.key]) vals[it.key] = it.gen();
   }
 }
 function save() {
@@ -180,6 +206,25 @@ function save() {
   color: #fff;
   background: linear-gradient(135deg, var(--accent-primary, #4f8cff), var(--accent-secondary, #7a5cff));
   border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.ident-row.is-todo {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ident-tag-todo {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 124, 18, 0.55);
+  color: #b4761a;
+  background: rgba(255, 170, 60, 0.12);
+  white-space: nowrap;
+}
+.ident-sw:disabled {
+  cursor: not-allowed;
 }
 .ident-sw {
   position: relative;
