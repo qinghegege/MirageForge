@@ -649,6 +649,12 @@ pub fn compile_ident_lines(
     let oaid = ov("oaid", oaid);
     let subscriber_id = ov("subscriber_id", subscriber_id);
     let sim_serial = ov("sim_serial", sim_serial);
+    // 这四项之前漏在覆盖链之外，导致用户在面板里手动填的值被静默忽略、
+    // 永远回落到种子派生值（DRM ID 尤其明显：改一次不生效）。
+    let appset_id = ov("appset_id", appset_id);
+    let gsf_id = ov("gsf_id", gsf_id);
+    let drm_id = ov("drm_id", drm_id);
+    let randid = ov("randid", randid);
 
     let cmdline = d_cmd
         .map(|_| patch_cmdline(host_cmdline, &serial, &mac_wlan0, &mac_bt))
