@@ -219,6 +219,10 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     // 4. 系统属性与 Java Build 反射表（严格仅输出模板实际填写的字段 + 原样自定义属性池）
     // 标识符属性面先落，CUSTOM_PROPS 在其后 → 用户自定义属性拥有最终优先级；
     // 放在 BUILD 判定之外，保证「只开标识符层、关 Build 面」时属性面依然输出。
+    // 标识符 Hook 引擎开关：勾选 Hook 组任一项时由前端下发，缺这一行所有 Binder/Java 拦截都不会安装
+    if route.ident && route.ident_java_hook {
+        lines.push("META:IDENT_JAVA_HOOK=1".to_string());
+    }
     lines.extend(ident_prop_lines.drain(..));
 
     if route.build {
