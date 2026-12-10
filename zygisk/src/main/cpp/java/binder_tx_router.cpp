@@ -520,13 +520,6 @@ bool init_pm_feature_route(JNIEnv *env) {
     return true;
 }
 
-bool needs_android_id_route() noexcept {
-    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
-    auto it = g_cfg.ident.val_map.find("ENABLED");
-    if (it == g_cfg.ident.val_map.end()) return false;
-    return it->second.find("android_id") != std::string::npos;
-}
-
 bool is_hex16(const char *s) noexcept {
     if (!s) return false;
     size_t n = 0;
@@ -648,6 +641,13 @@ bool init_content_provider_route(JNIEnv *env) {
 }
 
 } // namespace
+
+bool needs_android_id_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("android_id") != std::string::npos;
+}
 
 bool needs_am_mem_binder_route() noexcept {
     return g_cfg.vfs.enable_mem && g_cfg.vfs.ram_gb > 0;
