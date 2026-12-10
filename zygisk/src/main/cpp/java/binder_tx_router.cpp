@@ -296,6 +296,39 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
+// ITelephony 里返回设备标识的方法只有极少数，其余方法返回 int/boolean/Bundle 等。
+// 仅凭事务码伪造会误伤，因此同时校验请求参数形状：
+//   getImeiForSlot / getMeidForSlot(int slotIndex, String pkg[, String featureId])
+// 形状为 (int, String) 的调用才放行伪造。
+constexpr jint kTxTelephonyImeiForSlot = 351;  // Android 16 实测
+
+bool telephony_request_is_ident(JNIEnv *env, jobject dataObj) {
+    if (!dataObj || !g_mid_parcel_read_str || !g_mid_parcel_read_int ||
+        !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
+        return false;
+    }
+    jint saved = env->CallIntMethod(dataObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+
+    env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    auto token = static_cast<jstring>(env->CallObjectMethod(dataObj, g_mid_parcel_read_str));
+    if (token) env->DeleteLocalRef(token);
+    jint slot = env->CallIntMethod(dataObj, g_mid_parcel_read_int);
+    auto pkg = static_cast<jstring>(env->CallObjectMethod(dataObj, g_mid_parcel_read_str));
+    bool ok = false;
+    if (!env->ExceptionCheck() && pkg && slot >= 0 && slot <= 3) {
+        const char *pc = env->GetStringUTFChars(pkg, nullptr);
+        ok = (pc && pc[0] != '\0');
+        if (pc) env->ReleaseStringUTFChars(pkg, pc);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (pkg) env->DeleteLocalRef(pkg);
+
+    env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, saved);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return ok;
+}
+
 bool all_digits(const std::string &v) noexcept {
     if (v.empty()) return false;
     for (char c : v) if (c < '0' || c > '9') return false;
@@ -477,8 +510,14 @@ jboolean hook_BinderProxy_transactNative(
         const bool d_tel = binder_proxy_has_desc(
             env, thiz, "com.android.internal.telephony.ITelephony");
 
-        if (__builtin_expect(g_cfg.probe.enabled, 0) && d_tel) {
-            emit_probe("TEL_CALL", "ITelephony", "code=" + std::to_string(code));
+        if (d_tel) {
+            if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+                emit_probe("TEL_CALL", "ITelephony", "code=" + std::to_string(code));
+            }
+            if (code == kTxTelephonyImeiForSlot && telephony_request_is_ident(env, dataObj)) {
+                handle_telephony_string_reply(env, replyObj, "IMEI", /*allow_forge=*/true);
+                return ok;
+            }
         }
         // 分层保真：
         //   IDeviceIdentifiersPolicyService —— 单方法接口，异常伪造安全
