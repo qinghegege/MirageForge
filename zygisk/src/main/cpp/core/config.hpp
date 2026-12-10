@@ -273,13 +273,17 @@ struct VfsModuleConfig {
 struct IdentModuleConfig {
     bool enabled = false;
     bool java_hook = false;
+    // 文件面（/sys、/proc 节点替换）默认关闭，需 META:IDENT_VFS=1 显式开启
+    bool enable_vfs_files = false;
 
     std::unordered_map<std::string, std::string> prop_map;   // 属性面（ro.serialno …）
     std::unordered_map<std::string, std::string> val_map;    // IDENT:* 成品值
     std::vector<std::pair<std::string, std::string>> files;  // 文件面（路径 -> 内容）
 
     bool any_enabled() const noexcept { return enabled; }
-    bool has_effective_file_work() const noexcept { return enabled && !files.empty(); }
+    bool has_effective_file_work() const noexcept {
+        return enabled && enable_vfs_files && !files.empty();
+    }
 
 };
 

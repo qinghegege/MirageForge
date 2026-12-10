@@ -193,7 +193,11 @@ MountNsExecSummary request_vfs_mount_ns_in_post_specialize(int vfs_fd) {
         canonical_to_idx[canonical] = vfs_jobs.size();
         vfs_jobs.push_back(std::move(job));
     };
-    if (g_cfg.ident.enabled) {
+    // 标识符文件面当前默认不参与挂载：
+    // /sys/class/net/*/address、/proc/sys/kernel/random/boot_id 被整体替换后，
+    // 部分机型上的系统库会读到与内核不一致的值，导致目标 App 白屏 / 无法启动。
+    // 仅在 META:IDENT_VFS=1 时启用（CLI 默认不输出该键）。
+    if (g_cfg.ident.enabled && g_cfg.ident.enable_vfs_files) {
         for (const auto &f : g_cfg.ident.files) add_static_file_job(f.first, f.second);
     }
 

@@ -155,6 +155,7 @@ void load_modular_config(const std::vector<std::pair<std::string, std::string>> 
         else if (k == "META:ENABLE_MOUNT_NS")  g_cfg.vfs.enable_mount_ns = (v == "1");
         else if (k == "META:ENABLE_IDENT")     g_cfg.ident.enabled = (v == "1");
         else if (k == "META:IDENT_JAVA_HOOK")  g_cfg.ident.java_hook = (v == "1");
+        else if (k == "META:IDENT_VFS")        g_cfg.ident.enable_vfs_files = (v == "1");
     }
 
     if (!has_granular_vfs && legacy_vfs_on) {
