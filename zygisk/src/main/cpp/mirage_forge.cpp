@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include <sys/types.h>
 #include "zygisk.hpp"
 #include "companion/companion_handler.hpp"
 #include "core/config.hpp"
