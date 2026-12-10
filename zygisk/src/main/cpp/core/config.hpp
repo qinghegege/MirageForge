@@ -275,6 +275,9 @@ struct IdentModuleConfig {
     bool java_hook = false;
     // 文件面（/sys、/proc 节点替换）默认关闭，需 META:IDENT_VFS=1 显式开启
     bool enable_vfs_files = false;
+    // 隐藏模块痕迹：过滤 /proc/self/maps 中含模块名的行。
+    // 由 CLI 在需要 hook 时自动下发，默认关闭。
+    bool hide_maps = false;
 
     std::unordered_map<std::string, std::string> prop_map;   // 属性面（ro.serialno …）
     std::unordered_map<std::string, std::string> val_map;    // IDENT:* 成品值

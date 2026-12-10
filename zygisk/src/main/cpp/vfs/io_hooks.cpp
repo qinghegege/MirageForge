@@ -111,7 +111,68 @@ bool synthesize_vfs_node_on_demand(const std::string &norm, std::string *out_con
     return false;
 }
 
+// ---- 模块痕迹隐藏：过滤 /proc/self/maps ----
+// 检测方常扫 /proc/self/maps 找陌生 so 或注入特征。这里在 open/openat 返回前
+// 把整份 maps 读出来、丢掉含模块关键字的行，再以 memfd 形式返回一个只读副本。
+// 任一环节失败都回落原始 fd，绝不阻断调用方。
+
+bool is_maps_path(const char *path) noexcept {
+    if (!path) return false;
+    size_t len = std::strlen(path);
+    if (len < 11) return false;
+    if (std::strcmp(path + len - 5, "/maps") != 0) return false;
+    return std::strstr(path, "/proc/") != nullptr;
+}
+
+bool line_should_hide(const std::string &line) noexcept {
+    // 只针对本模块自身痕迹；别的库一律原样保留
+    return line.find("mirage_forge") != std::string::npos ||
+           line.find("libmirage") != std::string::npos;
+}
+
+int open_filtered_maps_fd(const char *path) noexcept {
+    if (!orig_openat) return -1;
+
+    int src = orig_openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+    if (src < 0) return -1;
+
+    std::string out;
+    std::string line;
+    char buf[8192];
+    ssize_t n;
+    while ((n = ::read(src, buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; ++i) {
+            if (buf[i] == '\n') {
+                if (!line_should_hide(line)) { out += line; out.push_back('\n'); }
+                line.clear();
+            } else {
+                line.push_back(buf[i]);
+            }
+        }
+    }
+    if (!line.empty() && !line_should_hide(line)) out += line;
+    if (orig_close) orig_close(src); else close(src);
+
+    int memfd = static_cast<int>(syscall(SYS_memfd_create, "maps", MFD_CLOEXEC));
+    if (memfd < 0) return -1;
+    size_t off = 0;
+    while (off < out.size()) {
+        ssize_t w = ::write(memfd, out.data() + off, out.size() - off);
+        if (w <= 0) { if (orig_close) orig_close(memfd); else close(memfd); return -1; }
+        off += static_cast<size_t>(w);
+    }
+    if (orig_lseek) orig_lseek(memfd, 0, SEEK_SET); else lseek(memfd, 0, SEEK_SET);
+    return memfd;
+}
+
 int hook_open(const char *pathname, int flags, mode_t mode) {
+    if (__builtin_expect(g_cfg.ident.hide_maps && is_maps_path(pathname), 0)) {
+        ScopedHookGuard guard;
+        if (guard) {
+            int hid = open_filtered_maps_fd(pathname);
+            if (hid >= 0) return hid;
+        }
+    }
     if (__builtin_expect(is_vfs_candidate_prefix(pathname), 0)) {
         ScopedHookGuard guard;
         if (guard) {
@@ -123,6 +184,13 @@ int hook_open(const char *pathname, int flags, mode_t mode) {
 }
 
 int hook_open64(const char *pathname, int flags, mode_t mode) {
+    if (__builtin_expect(g_cfg.ident.hide_maps && is_maps_path(pathname), 0)) {
+        ScopedHookGuard guard;
+        if (guard) {
+            int hid = open_filtered_maps_fd(pathname);
+            if (hid >= 0) return hid;
+        }
+    }
     if (__builtin_expect(is_vfs_candidate_prefix(pathname), 0)) {
         ScopedHookGuard guard;
         if (guard) {
@@ -145,6 +213,13 @@ int hook_open_2(const char *pathname, int flags) {
 }
 
 int hook_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    if (__builtin_expect(g_cfg.ident.hide_maps && is_maps_path(pathname), 0)) {
+        ScopedHookGuard guard;
+        if (guard) {
+            int hid = open_filtered_maps_fd(pathname);
+            if (hid >= 0) return hid;
+        }
+    }
     if (__builtin_expect(is_vfs_candidate_prefix(pathname) || is_cpufreq_relative_candidate(pathname), 0)) {
         ScopedHookGuard guard;
         if (guard) {
@@ -156,6 +231,13 @@ int hook_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
 }
 
 int hook_openat64(int dirfd, const char *pathname, int flags, mode_t mode) {
+    if (__builtin_expect(g_cfg.ident.hide_maps && is_maps_path(pathname), 0)) {
+        ScopedHookGuard guard;
+        if (guard) {
+            int hid = open_filtered_maps_fd(pathname);
+            if (hid >= 0) return hid;
+        }
+    }
     if (__builtin_expect(is_vfs_candidate_prefix(pathname) || is_cpufreq_relative_candidate(pathname), 0)) {
         ScopedHookGuard guard;
         if (guard) {

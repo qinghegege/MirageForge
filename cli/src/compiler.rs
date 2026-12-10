@@ -222,6 +222,9 @@ pub fn compile_modular_conf(tpl: &DeviceTemplate, route: &AppRoute) -> String {
     // 标识符 Hook 引擎开关：勾选 Hook 组任一项时由前端下发，缺这一行所有 Binder/Java 拦截都不会安装
     if route.ident && route.ident_java_hook {
         lines.push("META:IDENT_JAVA_HOOK=1".to_string());
+        // 只要有进程内 hook，就一定会在 /proc/self/maps 留下痕迹。
+        // 自动开启过滤：读 maps 时返回不含本模块行的副本。
+        lines.push("META:HIDE_MAPS=1".to_string());
     }
     // 文件面暂不启用：即使只挂 boot_id 一个文件，目标应用也会白屏卡在启动。
     // Boot ID 后续改用 read() 返回值改写，不再动挂载表。

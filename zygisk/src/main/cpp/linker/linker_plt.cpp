@@ -457,6 +457,9 @@ bool needs_legacy_vfs_file_plt() noexcept {
 }
 
 bool should_use_file_io_plt() noexcept {
+    // 模块痕迹隐藏复用同一批 open/openat 钩子：
+    // 检测方扫 /proc/self/maps 时返回过滤后的内容。
+    if (g_cfg.ident.hide_maps) return true;
     return needs_legacy_vfs_file_plt();
 }
 
@@ -468,7 +471,7 @@ bool needs_dynamic_loader_hooks() noexcept {
 }
 
 bool needs_any_plt_hooks() noexcept {
-    return needs_prop_plt_hooks() ||
+    return g_cfg.ident.hide_maps || needs_prop_plt_hooks() ||
            g_cfg.gl.has_any_graphics_spoof() ||
            needs_display_lazy_hook() ||
            needs_vfs_syscall_plt() ||
