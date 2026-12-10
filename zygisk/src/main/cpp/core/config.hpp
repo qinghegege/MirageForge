@@ -278,6 +278,10 @@ struct IdentModuleConfig {
     // 隐藏模块痕迹：过滤 /proc/self/maps 中含模块名的行。
     // 由 CLI 在需要 hook 时自动下发，默认关闭。
     bool hide_maps = false;
+    // 仅属性面：只改 getprop 可见的属性/文件，绝不安装任何 Binder/JNI 钩子。
+    // 代价是 Build.getSerial()、TelephonyManager、Settings.Secure 这些仍返回真值；
+    // 收益是 so 可以完全卸载（零驻留），进程里不留任何 hook 痕迹。
+    bool prop_only = false;
 
     std::unordered_map<std::string, std::string> prop_map;   // 属性面（ro.serialno …）
     std::unordered_map<std::string, std::string> val_map;    // IDENT:* 成品值

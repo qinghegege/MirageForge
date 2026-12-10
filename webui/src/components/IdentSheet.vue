@@ -79,6 +79,20 @@
         </div>
       </div>
 
+      <div
+        style="display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(0,0,0,0.06)"
+      >
+        <div style="flex: 1 1 auto; min-width: 0">
+          <div style="font-size: 13px; font-weight: 700">仅属性面（零驻留）</div>
+          <div style="font-size: 10px; opacity: 0.55; line-height: 1.4; margin-top: 2px">
+            只改 getprop；不安装任何进程内钩子，so 可完全卸载。代价：Build.getSerial 等 Java 调用仍返回真值
+          </div>
+        </div>
+        <button class="ident-sw" :class="{ on: propOnly }" @click="propOnly = !propOnly">
+          <span class="ident-sw-knob"></span>
+        </button>
+      </div>
+
       <div class="ovr-actions" style="margin-top: 10px">
         <button class="btn-ovr-clear tactile-press" @click="rollAll">全部随机</button>
         <button class="btn-ovr-save tactile-press" @click="save">保存</button>
@@ -99,12 +113,13 @@ import {
   type IdentItem,
 } from '../store/identItems';
 
-const props = defineProps<{ enabledText: string; customText: string; brand?: string }>();
+const props = defineProps<{ enabledText: string; customText: string; brand?: string; propOnly?: boolean }>();
 // 生成值需要贴合机型厂商特征：OPPO 不该出现三星风格序列号
 const brand = computed(() => props.brand || '');
+const propOnly = ref(Boolean(props.propOnly));
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'save', payload: { enabled: string; custom: string; javaHook: boolean }): void;
+  (e: 'save', payload: { enabled: string; custom: string; javaHook: boolean; propOnly: boolean }): void;
 }>();
 
 const mountItems = IDENT_MOUNT_ITEMS;
@@ -129,7 +144,7 @@ function rollAll() {
   }
 }
 function save() {
-  emit('save', buildIdentState(on, vals));
+  emit('save', buildIdentState(on, vals, propOnly.value));
 }
 </script>
 

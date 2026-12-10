@@ -1247,6 +1247,7 @@ bool init_content_provider_route(JNIEnv *env) {
 } // namespace
 
 bool needs_drm_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1254,6 +1255,7 @@ bool needs_drm_route() noexcept {
 }
 
 bool needs_mac_wlan_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1261,6 +1263,7 @@ bool needs_mac_wlan_route() noexcept {
 }
 
 bool needs_mac_bt_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     // 蓝牙 MAC 暂停启用。
     // IBluetooth 一个接口下混着 getAddress() / getState() / getName() / getAlias()
     // 等多个返回字符串的方法，按「值长什么样」改写必然误伤：实测 getState 的
@@ -1271,6 +1274,7 @@ bool needs_mac_bt_route() noexcept {
 }
 
 bool needs_gaid_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1278,6 +1282,7 @@ bool needs_gaid_route() noexcept {
 }
 
 bool needs_appset_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1285,6 +1290,7 @@ bool needs_appset_route() noexcept {
 }
 
 bool needs_android_id_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1304,6 +1310,7 @@ bool needs_pm_feature_binder_route() noexcept {
 }
 
 bool needs_telephony_ident_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;
@@ -1313,6 +1320,7 @@ bool needs_telephony_ident_route() noexcept {
 
 // Build.getSerial() 走 IPhoneSubInfo.getSerialForPackage，与 IMEI 同一条 Binder 路径
 bool needs_serial_ident_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;

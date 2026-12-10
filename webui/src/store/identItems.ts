@@ -168,7 +168,11 @@ export function parseIdentState(enabledCsv: string, customText: string) {
   return { on, vals };
 }
 
-export function buildIdentState(on: Record<string, boolean>, vals: Record<string, string>) {
+export function buildIdentState(
+  on: Record<string, boolean>,
+  vals: Record<string, string>,
+  propOnly = false
+) {
   // 只收 ready 项：未落地的标识符绝不写进配置，避免 so 侧白白装路由
   const pick = IDENT_ITEMS.filter((i) => i.ready && on[i.key]);
   const enabled = pick.map((i) => i.key.toLowerCase());
@@ -177,6 +181,7 @@ export function buildIdentState(on: Record<string, boolean>, vals: Record<string
     .map((i) => `${i.key}=${vals[i.key].trim()}`)
     .join('\n');
   // 只要 Hook 组里有任意一项开启，就必须装 Hook 引擎（Binder/Java 拦截）
-  const javaHook = pick.some((i) => i.kind === 'hook');
-  return { enabled: enabled.join(','), custom, javaHook };
+  // 仅属性面模式：不装 hook，自然也不需要 javaHook
+  const javaHook = !propOnly && pick.some((i) => i.kind === 'hook');
+  return { enabled: enabled.join(','), custom, javaHook, propOnly };
 }

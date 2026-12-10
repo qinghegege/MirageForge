@@ -110,7 +110,7 @@ function onIdentRowPointerUp() {
   }
 }
 
-async function onIdentSave(payload: { enabled: string; custom: string; javaHook: boolean }) {
+async function onIdentSave(payload: { enabled: string; custom: string; javaHook: boolean; propOnly: boolean }) {
   if (!props.app || !currentRoute.value) return;
   const draft: AppRoute = {
     ...currentRoute.value,
@@ -119,6 +119,7 @@ async function onIdentSave(payload: { enabled: string; custom: string; javaHook:
     identEnabled: payload.enabled,
     identCustom: payload.custom,
     identJavaHook: payload.javaHook,
+    identPropOnly: payload.propOnly,
   };
   await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
   showIdentSheet.value = false;
@@ -1173,6 +1174,7 @@ function formatRuntimeTime(ts: number): string {
       :enabled-text="currentRoute.identEnabled || ''"
       :custom-text="currentRoute.identCustom || ''"
       :brand="selectedTpl?.brand || ''"
+      :prop-only="Boolean(currentRoute.identPropOnly)"
       @close="showIdentSheet = false"
       @save="onIdentSave"
     />

@@ -382,6 +382,8 @@ struct AppRouteDe {
     ident_custom: Option<String>,
     #[serde(rename = "identJavaHook", default)]
     ident_java_hook: Option<bool>,
+    #[serde(rename = "identPropOnly", default)]
+    ident_prop_only: Option<bool>,
     #[serde(default)]
     overrides: AppOverrides,
 }
@@ -440,6 +442,9 @@ pub struct AppRoute {
     /// 是否安装进程内 Hook 引擎（Binder/Java 拦截）。勾选 Hook 组时由前端开启
     #[serde(rename = "identJavaHook", default, skip_serializing_if = "is_false")]
     pub ident_java_hook: bool,
+    /// 仅属性面：不安装任何 Binder/JNI 钩子，so 可完全卸载
+    #[serde(rename = "identPropOnly", default, skip_serializing_if = "is_false")]
+    pub ident_prop_only: bool,
     #[serde(default, skip_serializing_if = "AppOverrides::is_empty")]
     pub overrides: AppOverrides,
 }
@@ -501,6 +506,7 @@ impl From<AppRouteDe> for AppRoute {
             ident_enabled: raw.ident_enabled.unwrap_or_default(),
             ident_custom: raw.ident_custom.unwrap_or_default(),
             ident_java_hook: raw.ident_java_hook.unwrap_or(false),
+            ident_prop_only: raw.ident_prop_only.unwrap_or(false),
             overrides: raw.overrides,
         };
         route.normalize();
@@ -701,6 +707,7 @@ impl AutoSpoofConfig {
             ident_enabled: self.ident_enabled.clone(),
             ident_custom: String::new(),
             ident_java_hook: false,
+            ident_prop_only: false,
             overrides: AppOverrides::default(),
         };
         r.normalize();

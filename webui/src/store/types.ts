@@ -126,6 +126,8 @@ export interface AppRoute {
   identEnabled?: string;
   /** 是否安装进程内 Hook 引擎（勾选 Hook 组任一项时自动开启） */
   identJavaHook?: boolean;
+  /** 仅属性面：不装任何 Binder/JNI 钩子，so 可完全卸载（零驻留） */
+  identPropOnly?: boolean;
   sdkSpoof: boolean;
   hdrSpoof: boolean;
   refreshRate: number;

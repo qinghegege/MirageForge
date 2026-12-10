@@ -990,6 +990,7 @@ function buildRouteSetCliCmd(pkg: string, rawRoute: AppRoute, restart: boolean):
     nr.identEnabled ? `--ident-enabled "${nr.identEnabled}"` : '',
     nr.identCustom ? `--ident-custom-b64 "${encodeBase64Url(nr.identCustom)}"` : '',
     nr.identJavaHook ? '--ident-java-hook 1' : '',
+    nr.identPropOnly ? '--ident-prop-only 1' : '',
     `--sdk ${nr.sdkSpoof ? 1 : 0}`,
     `--fps ${nr.refreshRate}`,
     `--mount-ns ${nr.mountNs ? 1 : 0}`,
