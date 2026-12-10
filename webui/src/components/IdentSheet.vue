@@ -99,7 +99,9 @@ import {
   type IdentItem,
 } from '../store/identItems';
 
-const props = defineProps<{ enabledText: string; customText: string }>();
+const props = defineProps<{ enabledText: string; customText: string; brand?: string }>();
+// 生成值需要贴合机型厂商特征：OPPO 不该出现三星风格序列号
+const brand = computed(() => props.brand || '');
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'save', payload: { enabled: string; custom: string; javaHook: boolean }): void;
@@ -123,7 +125,7 @@ function roll(it: IdentItem) {
 }
 function rollAll() {
   for (const it of IDENT_ITEMS) {
-    if (it.ready && on[it.key]) vals[it.key] = it.gen();
+    if (it.ready && on[it.key]) vals[it.key] = it.gen(brand.value);
   }
 }
 function save() {

@@ -2,6 +2,8 @@
 // Copyright (c) 2025-2026 jjh138792
 // MirageForge: identifier catalog + random generators (UI side only)
 
+import { vendorProfile, pickOui } from './identVendor';
+
 export type IdentKind = 'mount' | 'hook';
 
 export interface IdentItem {
@@ -13,7 +15,8 @@ export interface IdentItem {
   ready: boolean;
   /** 待开发项的原因说明，鼠标/长按可看 */
   note?: string;
-  gen: () => string;
+  /** brand 用于让生成值带上对应厂商特征（序列号格式 / IMEI TAC / MAC OUI） */
+  gen: (brand: string) => string;
 }
 
 function randBytes(n: number): Uint8Array {
@@ -58,10 +61,46 @@ export function randImei(): string {
   return body + ((10 - (sum % 10)) % 10);
 }
 
+/** 按品牌生成序列号：前缀 + 定长字母数字 */
+export function genSerial(brand: string): string {
+  const p = vendorProfile(brand);
+  const bodyLen = Math.max(4, p.serialLen - p.serialPrefix.length);
+  const body = Array.from(randBytes(bodyLen))
+    .map((b) => '0123456789ABCDEF'[b & 0x0f])
+    .join('');
+  return (p.serialPrefix + body).slice(0, p.serialLen);
+}
+
+/** 按品牌生成 IMEI：厂商 TAC + 6 位序列 + Luhn 校验位 */
+export function genImei(brand: string): string {
+  const tac = vendorProfile(brand).imeiTac.slice(0, 8).padEnd(8, '0');
+  let body = tac + randDigits(6);
+  if (body[0] === '0') body = '3' + body.slice(1);
+  let sum = 0;
+  for (let i = body.length - 1, dbl = true; i >= 0; i--, dbl = !dbl) {
+    let d = body.charCodeAt(i) - 48;
+    if (dbl) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return body + ((10 - (sum % 10)) % 10);
+}
+
+/** 按品牌 OUI 生成「全局唯一」MAC（bit1 = 0，与真实网卡一致） */
+export function genMacVendor(brand: string): string {
+  const oui = pickOui(brand, randBytes(1)[0]);
+  const tail = Array.from(randBytes(3))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join(':');
+  return `${oui.toLowerCase()}:${tail}`;
+}
+
 export const IDENT_ITEMS: IdentItem[] = [
-  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', ready: true, gen: () => 'SM' + randHex(8).toUpperCase() },
-  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: 'IWifiManager', kind: 'mount', ready: true, gen: randMac },
-  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'IBluetooth', kind: 'mount', ready: true, gen: randMac },
+  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', ready: true, gen: genSerial },
+  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: 'IWifiManager', kind: 'mount', ready: true, gen: genMacVendor },
+  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'IBluetooth', kind: 'mount', ready: true, gen: genMacVendor },
   {
     key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/…/boot_id', kind: 'mount', ready: false,
     note: '文件挂载会让目标应用启动白屏，需改为 read() 返回值改写',
@@ -89,7 +128,7 @@ export const IDENT_ITEMS: IdentItem[] = [
     note: 'MediaDrm 走 native 调用，需要 ART/native 层 hook',
     gen: () => randHex(64),
   },
-  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: randImei },
+  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: genImei },
   {
     key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', ready: false,
     note: '与 IMEI 共用事务码，暂无法分离返回各自的值',

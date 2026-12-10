@@ -1164,6 +1164,7 @@ function formatRuntimeTime(ts: number): string {
       v-if="showIdentSheet && currentRoute"
       :enabled-text="currentRoute.identEnabled || ''"
       :custom-text="currentRoute.identCustom || ''"
+      :brand="selectedTpl?.brand || ''"
       @close="showIdentSheet = false"
       @save="onIdentSave"
     />
