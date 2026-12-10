@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include "core/config.hpp"
 #include "core/logger.hpp"
@@ -37,6 +38,7 @@ jmethodID g_mid_parcel_data_pos      = nullptr;
 jmethodID g_mid_parcel_set_pos       = nullptr;
 jmethodID g_mid_parcel_set_size      = nullptr;
 jmethodID g_mid_parcel_read_int      = nullptr;
+jmethodID g_mid_parcel_data_size     = nullptr;
 jmethodID g_mid_parcel_read_str      = nullptr;
 jmethodID g_mid_parcel_enforce_iface = nullptr;
 jmethodID g_mid_parcel_write_no_ex   = nullptr;
@@ -79,6 +81,35 @@ bool binder_proxy_has_desc(JNIEnv *env, jobject binder_proxy, const char *expect
     }
     env->DeleteLocalRef(desc_obj);
     return matched;
+}
+
+std::string binder_proxy_desc(JNIEnv *env, jobject binder_proxy) {
+    auto desc_obj = static_cast<jstring>(env->CallObjectMethod(binder_proxy, g_mid_bp_get_desc));
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return std::string(); }
+    if (!desc_obj) return std::string();
+    std::string out;
+    const char *c = env->GetStringUTFChars(desc_obj, nullptr);
+    if (c) { out.assign(c); env->ReleaseStringUTFChars(desc_obj, c); }
+    env->DeleteLocalRef(desc_obj);
+    return out;
+}
+
+// 只在探针开启时记录没被识别的 Binder 接口，用于发现 GAID/GSF/OAID 的真实走法。
+// 去重并限量，避免刷屏。
+void probe_unknown_interface(JNIEnv *env, jobject binder_proxy) {
+    static std::mutex mtx;
+    static std::vector<std::string> seen;
+    constexpr size_t kMaxSeen = 48;
+
+    std::string d = binder_proxy_desc(env, binder_proxy);
+    if (d.empty()) return;
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        if (seen.size() >= kMaxSeen) return;
+        for (const auto &x : seen) if (x == d) return;
+        seen.push_back(d);
+    }
+    emit_probe("BINDER_DESC", d.size() > 64 ? d.substr(0, 64) : d, "");
 }
 
 // ============================================================================
@@ -296,6 +327,93 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
+// GAID / App Set ID 的回包结构相同：
+//   exception(int) + id(String) + flag(int)
+// 只有确认「读完 String+int 后正好到达包尾」才改写，多一个字节都不碰。
+bool is_uuid_like(const std::string &v) noexcept {
+    if (v.size() != 36) return false;
+    for (size_t i = 0; i < v.size(); ++i) {
+        char c = v[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void handle_id_parcelable_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
+    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str ||
+        !g_mid_parcel_read_int || !g_mid_parcel_write_int ||
+        !g_mid_parcel_data_size || !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find(val_key);
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 36) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    auto restore = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+
+    auto id_obj = static_cast<jstring>(env->CallObjectMethod(replyObj, g_mid_parcel_read_str));
+    if (env->ExceptionCheck() || !id_obj) { restore(); return; }
+    const char *id_c = env->GetStringUTFChars(id_obj, nullptr);
+    std::string id_val = id_c ? std::string(id_c) : std::string();
+    if (id_c) env->ReleaseStringUTFChars(id_obj, id_c);
+    env->DeleteLocalRef(id_obj);
+
+    jint flag = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck()) { restore(); return; }
+
+    jint pos_after = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    jint total = env->CallIntMethod(replyObj, g_mid_parcel_data_size);
+    if (env->ExceptionCheck()) { restore(); return; }
+    // 只处理「结构到此为止」的回包，尾部还有字段就原样放回
+    if (pos_after != total) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("ID_SKIP", val_key, "trailing=" + std::to_string(total - pos_after));
+        }
+        restore();
+        return;
+    }
+    if (!is_uuid_like(id_val)) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("ID_SKIP", val_key, "shape=" + id_val);
+        }
+        restore();
+        return;
+    }
+
+    jstring fake = env->NewStringUTF(it->second.c_str());
+    if (env->ExceptionCheck() || !fake) {
+        env->ExceptionClear();
+        if (fake) env->DeleteLocalRef(fake);
+        restore();
+        return;
+    }
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_int, flag);
+    env->DeleteLocalRef(fake);
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_PARCELABLE_ID", val_key, it->second);
+    }
+}
+
 // ITelephony 里返回设备标识的方法只有极少数，其余方法返回 int/boolean/Bundle 等。
 // 仅凭事务码伪造会误伤，因此同时校验请求参数形状：
 //   getImeiForSlot / getMeidForSlot(int slotIndex, String pkg[, String featureId])
@@ -489,7 +607,11 @@ jboolean hook_BinderProxy_transactNative(
     // 结构不符时 handler 会原样回滚，不会破坏 Parcel。
     const bool hit_tel = needs_telephony_ident_route() || needs_serial_ident_route();
     const bool hit_aid = needs_android_id_route();
-    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid, 1)) {
+    const bool hit_gaid = needs_gaid_route();
+    const bool hit_appset = needs_appset_route();
+    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid && !hit_gaid && !hit_appset, 1)) {
+        // 探针开启时记录尚未识别的接口，用来发现 GSF / OAID / DRM 的真实走法
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) probe_unknown_interface(env, thiz);
         return ok;
     }
 
@@ -523,7 +645,10 @@ jboolean hook_BinderProxy_transactNative(
             if (__builtin_expect(g_cfg.probe.enabled, 0)) {
                 emit_probe("TEL_CALL", "ITelephony", "code=" + std::to_string(code));
             }
-            if (code == kTxTelephonyImeiForSlot && telephony_request_is_ident(env, dataObj)) {
+            if (code == kTxTelephonyImeiForSlot) {
+                // 形状校验仅作诊断记录：本机实测 351 就是 IMEI 入口，
+                // 但不同 ROM 的 Parcel 布局可能不同，硬性拦截会让功能完全失效。
+                (void)telephony_request_is_ident(env, dataObj);
                 handle_telephony_string_reply(env, replyObj, "IMEI", /*allow_forge=*/true);
                 return ok;
             }
@@ -542,6 +667,16 @@ jboolean hook_BinderProxy_transactNative(
         }
         // ITelephony 方法太多（多数不返回 String），异常包伪造会把别的方法搞坏，
         // 先只做观测，等拿到 code 再精确放行。
+    }
+    if (hit_gaid && binder_proxy_has_desc(
+            env, thiz, "com.google.android.gms.ads.identifier.internal.IAdvertisingIdService")) {
+        handle_id_parcelable_reply(env, replyObj, "GAID");
+        return ok;
+    }
+    if (hit_appset && binder_proxy_has_desc(
+            env, thiz, "com.google.android.gms.appset.internal.IAppSetIdService")) {
+        handle_id_parcelable_reply(env, replyObj, "APPSET_ID");
+        return ok;
     }
     if (hit_am && binder_proxy_has_desc(env, thiz, "android.app.IActivityManager")) {
         handle_am_get_memory_info_reply(env, replyObj);
@@ -601,6 +736,7 @@ bool init_binder_common_refs(JNIEnv *env) {
     g_mid_parcel_enforce_iface = env->GetMethodID(g_cls_parcel, "enforceInterface", "(Ljava/lang/String;)V");
     g_mid_parcel_write_no_ex   = env->GetMethodID(g_cls_parcel, "writeNoException", "()V");
     g_mid_parcel_write_int     = env->GetMethodID(g_cls_parcel, "writeInt", "(I)V");
+    g_mid_parcel_data_size     = env->GetMethodID(g_cls_parcel, "dataSize", "()I");
     g_mid_parcel_write_str     = env->GetMethodID(g_cls_parcel, "writeString", "(Ljava/lang/String;)V");
 
     jclass bundle_local = env->FindClass("android/os/Bundle");
@@ -817,6 +953,20 @@ bool init_content_provider_route(JNIEnv *env) {
 
 } // namespace
 
+bool needs_gaid_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("gaid") != std::string::npos;
+}
+
+bool needs_appset_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("appset_id") != std::string::npos;
+}
+
 bool needs_android_id_route() noexcept {
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
@@ -855,7 +1005,7 @@ bool needs_serial_ident_route() noexcept {
 bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
            needs_telephony_ident_route() || needs_serial_ident_route() ||
-           needs_android_id_route();
+           needs_android_id_route() || needs_gaid_route() || needs_appset_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -869,7 +1019,13 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     bool tel_ready = (needs_telephony_ident_route() || needs_serial_ident_route()) &&
                      init_telephony_ident_route(env);
     bool aid_ready = needs_android_id_route() && init_content_provider_route(env);
-    if (!am_ready && !pm_ready && !tel_ready && !aid_ready) return false;
+    // GAID / AppSet ID 只靠接口描述符匹配，不需要额外初始化，但要参与放行判断，
+    // 否则单独开这两项时 hook 不会被安装。
+    const bool gaid_ready = needs_gaid_route();
+    const bool appset_ready = needs_appset_route();
+    if (!am_ready && !pm_ready && !tel_ready && !aid_ready && !gaid_ready && !appset_ready) {
+        return false;
+    }
 
     JNINativeMethod method = {
         "transactNative",
