@@ -269,35 +269,8 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
         return;
     }
     if (ex_code != 0) {
-        if (!allow_forge) {
-            // 该接口下存在非字符串返回的方法，伪造会破坏其语义：原样放回。
-            restore_reply();
-            return;
-        }
-        // 权限墙就在这里：service 端抛 SecurityException，客户端 TelephonyManager 读到异常
-        // 就直接 rethrow，值永远不会下发。这里把异常包伪造成「成功 + IMEI」，
-        // 让 getImei()/getMeid()/getSerial() 拿到伪装值。
-        const char *forge_key = (val_key && val_key[0]) ? val_key : "IMEI";
-        auto it_imei = g_cfg.ident.val_map.find(forge_key);
-        if (it_imei == g_cfg.ident.val_map.end() || it_imei->second.empty()) {
-            restore_reply();
-            return;
-        }
-        env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
-        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
-        env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
-        jstring fake_imei = env->NewStringUTF(it_imei->second.c_str());
-        if (fake_imei) {
-            env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake_imei);
-            env->DeleteLocalRef(fake_imei);
-        }
-        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-        } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("IDENT_IMEI_EX", "IPhoneSubInfo", "ex=" + std::to_string(ex_code) +
-                                                           " -> " + it_imei->second);
-        }
+        // hasSystemFeature 返回 boolean，异常时必须原样放回，不能改写其语义。
+        restore_reply();
         return;
     }
 
@@ -359,8 +332,40 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
 
     env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
     jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
-    if (env->ExceptionCheck() || ex_code != 0) {
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
         restore_reply();
+        return;
+    }
+    if (ex_code != 0) {
+        if (!allow_forge) {
+            // 该接口下有非字符串返回的方法，伪造会破坏其语义：原样放回。
+            restore_reply();
+            return;
+        }
+        // 权限墙：service 端抛 SecurityException，客户端读到异常就直接 rethrow，
+        // 值永远不会下发。这里把异常包伪造成「成功 + 伪装值」。
+        const char *forge_key = (val_key && val_key[0]) ? val_key : "IMEI";
+        auto it_forge = g_cfg.ident.val_map.find(forge_key);
+        if (it_forge == g_cfg.ident.val_map.end() || it_forge->second.empty()) {
+            restore_reply();
+            return;
+        }
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+        env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+        jstring fake_val = env->NewStringUTF(it_forge->second.c_str());
+        if (fake_val) {
+            env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake_val);
+            env->DeleteLocalRef(fake_val);
+        }
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("IDENT_FORGED", forge_key,
+                       "ex=" + std::to_string(ex_code) + " -> " + it_forge->second);
+        }
         return;
     }
 
