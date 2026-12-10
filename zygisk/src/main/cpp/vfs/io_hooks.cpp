@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <linux/memfd.h>
 #include <sys/syscall.h>
 #include <unistd.h>
