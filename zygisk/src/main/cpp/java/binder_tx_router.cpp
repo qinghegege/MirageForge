@@ -269,10 +269,16 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
         return;
     }
     if (ex_code != 0) {
+        if (!allow_forge) {
+            // 该接口下存在非字符串返回的方法，伪造会破坏其语义：原样放回。
+            restore_reply();
+            return;
+        }
         // 权限墙就在这里：service 端抛 SecurityException，客户端 TelephonyManager 读到异常
         // 就直接 rethrow，值永远不会下发。这里把异常包伪造成「成功 + IMEI」，
         // 让 getImei()/getMeid()/getSerial() 拿到伪装值。
-        auto it_imei = g_cfg.ident.val_map.find("IMEI");
+        const char *forge_key = (val_key && val_key[0]) ? val_key : "IMEI";
+        auto it_imei = g_cfg.ident.val_map.find(forge_key);
         if (it_imei == g_cfg.ident.val_map.end() || it_imei->second.empty()) {
             restore_reply();
             return;
@@ -332,7 +338,11 @@ bool all_alnum(const std::string &v) noexcept {
     return true;
 }
 
-void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
+// allow_forge: 是否允许把「异常回包」伪造成成功。
+// 只有确认该接口下所有 String 返回方法都是设备标识时才可为 true，
+// 否则会把 getNetworkType / getCallState 之类的方法也变成字符串，直接搞坏调用方。
+void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key,
+                                   bool allow_forge) {
     if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str) return;
     (void)val_key; // 事务码不可靠，最终按回包原值形态决定替换成 IMEI 还是 SERIAL
 
@@ -407,7 +417,8 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
 
 // 前置声明：以下 handler 定义在文件后部，hook 入口需要先看到声明
 void handle_settings_call_reply(JNIEnv *env, jobject replyObj);
-void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key);
+void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key,
+                                   bool allow_forge);
 void handle_am_get_memory_info_reply(JNIEnv *env, jobject replyObj);
 void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject replyObj);
 
@@ -459,9 +470,16 @@ jboolean hook_BinderProxy_transactNative(
         if (__builtin_expect(g_cfg.probe.enabled, 0) && d_tel) {
             emit_probe("TEL_CALL", "ITelephony", "code=" + std::to_string(code));
         }
-        // IDeviceIdentifiersPolicyService 只有 getSerialForPackage 返回 String，改写安全
-        if (d_sub || d_idp) {
-            handle_telephony_string_reply(env, replyObj, "IMEI");
+        // 分层保真：
+        //   IDeviceIdentifiersPolicyService —— 单方法接口，异常伪造安全
+        //   IPhoneSubInfo                  —— 只改正常回包，异常原样放回
+        //   ITelephony                     —— 只观测，不动
+        if (d_idp) {
+            handle_telephony_string_reply(env, replyObj, "SERIAL", /*allow_forge=*/true);
+            return ok;
+        }
+        if (d_sub) {
+            handle_telephony_string_reply(env, replyObj, "IMEI", /*allow_forge=*/false);
             return ok;
         }
         // ITelephony 方法太多（多数不返回 String），异常包伪造会把别的方法搞坏，
