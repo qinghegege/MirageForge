@@ -290,10 +290,24 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 // 标识符层：把 IPhoneSubInfo 返回的 IMEI 字符串换成伪装值。
 // 只在原本就返回非空值时替换 —— 若系统本来返回 null（无权限/无卡），
 // 硬改成有值反而会暴露异常行为。
+bool all_digits(const std::string &v) noexcept {
+    if (v.empty()) return false;
+    for (char c : v) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+bool all_alnum(const std::string &v) noexcept {
+    if (v.empty()) return false;
+    for (char c : v) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z'))) return false;
+    }
+    return true;
+}
+
 void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key) {
-    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str || !val_key) return;
-    auto it = g_cfg.ident.val_map.find(val_key);
-    if (it == g_cfg.ident.val_map.end() || it->second.empty()) return;
+    if (!replyObj || !g_mid_parcel_read_str || !g_mid_parcel_write_str) return;
+    (void)val_key; // 事务码不可靠，最终按回包原值形态决定替换成 IMEI 还是 SERIAL
 
     jint orig_reply_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
     if (env->ExceptionCheck()) {
@@ -323,7 +337,29 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
         restore_reply(); // 原本为 null 就不动
         return;
     }
+    const char *orig_c = env->GetStringUTFChars(orig_val, nullptr);
+    std::string orig = orig_c ? std::string(orig_c) : std::string();
+    if (orig_c) env->ReleaseStringUTFChars(orig_val, orig_c);
     env->DeleteLocalRef(orig_val);
+
+    // 形态决定替换目标，避免把 MSISDN / GID1 / ICCID 等一并改掉：
+    //   15 位纯数字        -> IMEI
+    //   8~20 位纯字母数字   -> 设备序列号
+    const char *pick = nullptr;
+    if (orig.size() == 15 && all_digits(orig)) {
+        pick = "IMEI";
+    } else if (orig.size() >= 8 && orig.size() <= 20 && all_alnum(orig)) {
+        pick = "SERIAL";
+    }
+    if (!pick) {
+        restore_reply();
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find(pick);
+    if (it == g_cfg.ident.val_map.end() || it->second.empty()) {
+        restore_reply();
+        return;
+    }
 
     env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
     env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
@@ -338,7 +374,7 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
     } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-        emit_probe(val_key, "IPhoneSubInfo", it->second);
+        emit_probe(pick, "IPhoneSubInfo", it->second);
     }
 }
 
