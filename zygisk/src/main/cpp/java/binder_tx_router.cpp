@@ -263,8 +263,35 @@ void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject re
 
     env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
     jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
-    if (env->ExceptionCheck() || ex_code != 0) {
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
         restore_reply();
+        return;
+    }
+    if (ex_code != 0) {
+        // 权限墙就在这里：service 端抛 SecurityException，客户端 TelephonyManager 读到异常
+        // 就直接 rethrow，值永远不会下发。这里把异常包伪造成「成功 + IMEI」，
+        // 让 getImei()/getMeid()/getSerial() 拿到伪装值。
+        auto it_imei = g_cfg.ident.val_map.find("IMEI");
+        if (it_imei == g_cfg.ident.val_map.end() || it_imei->second.empty()) {
+            restore_reply();
+            return;
+        }
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+        env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+        jstring fake_imei = env->NewStringUTF(it_imei->second.c_str());
+        if (fake_imei) {
+            env->CallVoidMethod(replyObj, g_mid_parcel_write_str, fake_imei);
+            env->DeleteLocalRef(fake_imei);
+        }
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("IDENT_IMEI_EX", "IPhoneSubInfo", "ex=" + std::to_string(ex_code) +
+                                                           " -> " + it_imei->second);
+        }
         return;
     }
 
