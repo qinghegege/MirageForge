@@ -449,9 +449,16 @@ pub fn fmt_mac(d: &[u8; 32], oui: &str) -> String {
     b[3] = d[15];
     b[4] = d[16];
     b[5] = d[17];
-    // 清 multicast（bit0），置 locally-administered（bit1）
-    b[0] &= 0xfc;
-    b[0] |= 0x02;
+    if oui_clean.len() >= 6 {
+        // 指定了厂商 OUI：首字节必须原样保留，否则 3C:BD:3E 会变成 3E:BD:3E，
+        // 厂商特征当场丢失。真实网卡的 MAC 是全局唯一的（bit1 = 0），
+        // 只有随机生成时才需要打上本地管理标记。
+        b[0] &= 0xfe; // 仅清多播位，保留 U/L 位
+    } else {
+        // 未指定 OUI：生成一个合法可用的本地管理地址
+        b[0] &= 0xfc;
+        b[0] |= 0x02;
+    }
 
     format!(
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
@@ -838,7 +845,12 @@ mod tests {
         let m = derive(seed, "pkg.x", "mac").unwrap();
         let mac = fmt_mac(&m, "a4:50:46");
         assert!(validate_mac(&mac), "{}", mac);
-        assert_eq!(&mac[..8], "a6:50:46", "LAA 位处理: {}", mac);
+        // 指定厂商 OUI 时必须原样保留前 3 字节，只清多播位
+        assert_eq!(&mac[..8], "a4:50:46", "OUI 应保留: {}", mac);
+        // 未指定 OUI 时才生成本地管理地址（bit1 = 1）
+        let rand_mac = fmt_mac(&m, "");
+        let first = u8::from_str_radix(&rand_mac[..2], 16).unwrap();
+        assert_eq!(first & 0x02, 0x02, "未指定 OUI 时应为本地管理地址: {}", rand_mac);
 
         let a = derive(seed, "pkg.x", "android_id").unwrap();
         assert!(validate_android_id(&fmt_android_id(&a)));
@@ -876,7 +888,7 @@ mod tests {
             hex_encode(&d),
             "55845fd499dfc15b5cea316a7c4ef52c2dddb7069d4bf36ed3b309c1924509b7"
         );
-        assert_eq!(fmt_mac(&d, "a4:50:46"), "a6:50:46:2c:2d:dd");
+        assert_eq!(fmt_mac(&d, "a4:50:46"), "a4:50:46:2c:2d:dd");
         assert_eq!(fmt_serial(&d, "SM"), "SM55845FD4");
         assert_eq!(hex_encode(&d[18..26]), "b7069d4bf36ed3b3");
     }

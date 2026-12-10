@@ -53,7 +53,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.72-android15-8-q7q",
     "KERNEL_VERSION": "#1 SMP PREEMPT Fri Jul 25 09:30:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.product.marketname=Galaxy Z Fold7\nro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.product.marketname=Galaxy Z Fold7\nro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "R58M",
+    "IDENT_IMEI_TAC": "35123456",
+    "IDENT_MAC_OUI": "8C:77:12"
   },
   {
     "id": "huawei_mate_xt",
@@ -109,7 +112,10 @@
     "SOC_MACHINE": "Kirin 9010",
     "KERNEL_RELEASE": "5.10.198-kirin9010",
     "KERNEL_VERSION": "#1 SMP PREEMPT Fri Sep 20 10:00:00 CST 2024",
-    "CUSTOM_PROPS": "ro.config.marketing_name=HUAWEI Mate XT ULTIMATE DESIGN\nro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.config.marketing_name=HUAWEI Mate XT ULTIMATE DESIGN\nro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "8",
+    "IDENT_IMEI_TAC": "86345678",
+    "IDENT_MAC_OUI": "94:0E:6B"
   },
   {
     "id": "oppo_find_n5",
@@ -165,7 +171,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-o-findn5",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Feb 20 14:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=OPPO Find N5\nro.build.version.oplusrom=V15.0.1\nro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=OPPO Find N5\nro.build.version.oplusrom=V15.0.1\nro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "OP",
+    "IDENT_IMEI_TAC": "86071234",
+    "IDENT_MAC_OUI": "A4:3E:51"
   },
   {
     "id": "honor_magic_v5",
@@ -221,7 +230,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.56-android15-8-magicv5",
     "KERNEL_VERSION": "#1 SMP PREEMPT Wed Jul 2 11:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.config.marketing_name=HONOR Magic V5\nro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.config.marketing_name=HONOR Magic V5\nro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "8",
+    "IDENT_IMEI_TAC": "86345678",
+    "IDENT_MAC_OUI": "94:0E:6B"
   },
   {
     "id": "vivo_x_fold_5",
@@ -277,7 +289,10 @@
     "SOC_MACHINE": "SM8650",
     "KERNEL_RELEASE": "6.1.99-android14-11-xfold5",
     "KERNEL_VERSION": "#1 SMP PREEMPT Wed Jun 25 16:40:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vivo.market.name=vivo X Fold5\nro.vivo.os.build.display.id=OriginOS 5\nro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.vivo.market.name=vivo X Fold5\nro.vivo.os.build.display.id=OriginOS 5\nro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "10HE",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "pixel_10_pro_fold",
@@ -333,7 +348,10 @@
     "SOC_MACHINE": "Tensor G5",
     "KERNEL_RELEASE": "6.6.102-android15-8-g6eb5b2a8c46b",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Nov 20 18:00:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.build.characteristics=phone,foldable"
+    "CUSTOM_PROPS": "ro.build.characteristics=phone,foldable",
+    "IDENT_SERIAL_PREFIX": "1",
+    "IDENT_IMEI_TAC": "35678901",
+    "IDENT_MAC_OUI": "3C:28:6D"
   },
   {
     "id": "huawei_mate_80_pro_max",
@@ -389,7 +407,10 @@
     "SOC_MACHINE": "Kirin 9030 Pro",
     "KERNEL_RELEASE": "6.1.115-kirin9030",
     "KERNEL_VERSION": "#1 SMP PREEMPT Tue Nov 25 10:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.config.marketing_name=HUAWEI Mate 80 Pro Max\nhw_sc.build.platform.version=6.0.0"
+    "CUSTOM_PROPS": "ro.config.marketing_name=HUAWEI Mate 80 Pro Max\nhw_sc.build.platform.version=6.0.0",
+    "IDENT_SERIAL_PREFIX": "8",
+    "IDENT_IMEI_TAC": "86345678",
+    "IDENT_MAC_OUI": "94:0E:6B"
   },
   {
     "id": "galaxy_s26_ultra",
@@ -445,7 +466,10 @@
     "SOC_MACHINE": "SM8850",
     "KERNEL_RELEASE": "6.6.82-android16-4-s26u",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Feb 12 08:00:00 UTC 2026",
-    "CUSTOM_PROPS": "ro.product.marketname=Galaxy S26 Ultra"
+    "CUSTOM_PROPS": "ro.product.marketname=Galaxy S26 Ultra",
+    "IDENT_SERIAL_PREFIX": "R58M",
+    "IDENT_IMEI_TAC": "35123456",
+    "IDENT_MAC_OUI": "8C:77:12"
   },
   {
     "id": "xiaomi_17_pro_max",
@@ -501,7 +525,10 @@
     "SOC_MACHINE": "SM8850",
     "KERNEL_RELEASE": "6.6.82-android16-4-g71a3e90bc2d1",
     "KERNEL_VERSION": "#1 SMP PREEMPT Tue Sep 30 12:00:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.miui.ui.version.code=16\nro.mi.os.version.name=OS3.0\nro.product.marketname=Xiaomi 17 Pro Max"
+    "CUSTOM_PROPS": "ro.miui.ui.version.code=16\nro.mi.os.version.name=OS3.0\nro.product.marketname=Xiaomi 17 Pro Max",
+    "IDENT_SERIAL_PREFIX": "",
+    "IDENT_IMEI_TAC": "86201234",
+    "IDENT_MAC_OUI": "3C:BD:3E"
   },
   {
     "id": "xiaomi_15_ultra",
@@ -557,7 +584,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-xuanyuan",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Feb 27 12:00:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.miui.ui.version.code=15\nro.miui.ui.version.name=V816\nro.product.marketname=Xiaomi 15 Ultra"
+    "CUSTOM_PROPS": "ro.miui.ui.version.code=15\nro.miui.ui.version.name=V816\nro.product.marketname=Xiaomi 15 Ultra",
+    "IDENT_SERIAL_PREFIX": "",
+    "IDENT_IMEI_TAC": "86201234",
+    "IDENT_MAC_OUI": "3C:BD:3E"
   },
   {
     "id": "oneplus_15",
@@ -613,7 +643,10 @@
     "SOC_MACHINE": "SM8850",
     "KERNEL_RELEASE": "6.6.82-android16-4-o-infiniti",
     "KERNEL_VERSION": "#1 SMP PREEMPT Mon Oct 27 14:20:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=一加 15\nro.build.version.oplusrom=V16.0.0"
+    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=一加 15\nro.build.version.oplusrom=V16.0.0",
+    "IDENT_SERIAL_PREFIX": "OP",
+    "IDENT_IMEI_TAC": "86071234",
+    "IDENT_MAC_OUI": "C0:EE:FB"
   },
   {
     "id": "vivo_x300_pro",
@@ -669,7 +702,10 @@
     "SOC_MACHINE": "MT6993",
     "KERNEL_RELEASE": "6.6.82-android16-4-mt6993",
     "KERNEL_VERSION": "#1 SMP PREEMPT Sat Oct 18 15:30:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vivo.market.name=vivo X300 Pro\nro.vivo.os.build.display.id=OriginOS 6"
+    "CUSTOM_PROPS": "ro.vivo.market.name=vivo X300 Pro\nro.vivo.os.build.display.id=OriginOS 6",
+    "IDENT_SERIAL_PREFIX": "10HE",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "pixel_10_pro_xl",
@@ -725,7 +761,10 @@
     "SOC_MACHINE": "Tensor G5",
     "KERNEL_RELEASE": "6.6.102-android15-8-g6eb5b2a8c46b",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Nov 20 18:00:00 UTC 2025",
-    "CUSTOM_PROPS": ""
+    "CUSTOM_PROPS": "",
+    "IDENT_SERIAL_PREFIX": "1",
+    "IDENT_IMEI_TAC": "35678901",
+    "IDENT_MAC_OUI": "3C:28:6D"
   },
   {
     "id": "oneplus_13",
@@ -781,7 +820,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-o-g94b8f12ab4c1",
     "KERNEL_VERSION": "#1 SMP PREEMPT Mon Jan 6 14:20:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=一加 13\nro.build.version.oplusrom=V15.0.0"
+    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=一加 13\nro.build.version.oplusrom=V15.0.0",
+    "IDENT_SERIAL_PREFIX": "OP",
+    "IDENT_IMEI_TAC": "86071234",
+    "IDENT_MAC_OUI": "C0:EE:FB"
   },
   {
     "id": "galaxy_s25_ultra",
@@ -837,7 +879,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-s25u",
     "KERNEL_VERSION": "#1 SMP PREEMPT Thu Jan 23 10:00:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.product.marketname=Galaxy S25 Ultra"
+    "CUSTOM_PROPS": "ro.product.marketname=Galaxy S25 Ultra",
+    "IDENT_SERIAL_PREFIX": "R58M",
+    "IDENT_IMEI_TAC": "35123456",
+    "IDENT_MAC_OUI": "8C:77:12"
   },
   {
     "id": "oppo_find_x8_pro",
@@ -893,7 +938,10 @@
     "SOC_MACHINE": "MT6991",
     "KERNEL_RELEASE": "6.6.30-android15-8-mt6991",
     "KERNEL_VERSION": "#1 SMP PREEMPT Tue Jan 7 12:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=OPPO Find X8 Pro\nro.build.version.oplusrom=V15.0.0"
+    "CUSTOM_PROPS": "ro.vendor.oplus.market.name=OPPO Find X8 Pro\nro.build.version.oplusrom=V15.0.0",
+    "IDENT_SERIAL_PREFIX": "OP",
+    "IDENT_IMEI_TAC": "86071234",
+    "IDENT_MAC_OUI": "A4:3E:51"
   },
   {
     "id": "redmi_k80_pro",
@@ -949,7 +997,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-g94b8f12ab4c1",
     "KERNEL_VERSION": "#1 SMP PREEMPT Sat Jan 18 12:00:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.miui.ui.version.code=15\nro.miui.ui.version.name=V816\nro.product.marketname=Redmi K80 Pro"
+    "CUSTOM_PROPS": "ro.miui.ui.version.code=15\nro.miui.ui.version.name=V816\nro.product.marketname=Redmi K80 Pro",
+    "IDENT_SERIAL_PREFIX": "",
+    "IDENT_IMEI_TAC": "86201234",
+    "IDENT_MAC_OUI": "3C:BD:3E"
   },
   {
     "id": "redmagic_11_pro_plus",
@@ -1005,7 +1056,10 @@
     "SOC_MACHINE": "SM8850",
     "KERNEL_RELEASE": "6.6.82-android16-4-redmagic11",
     "KERNEL_VERSION": "#1 SMP PREEMPT Fri Oct 17 20:45:10 CST 2025",
-    "CUSTOM_PROPS": "ro.product.marketname=红魔 11 Pro+"
+    "CUSTOM_PROPS": "ro.product.marketname=红魔 11 Pro+",
+    "IDENT_SERIAL_PREFIX": "NX",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "iqoo_15",
@@ -1061,7 +1115,10 @@
     "SOC_MACHINE": "SM8850",
     "KERNEL_RELEASE": "6.6.82-android16-4-iqoo15",
     "KERNEL_VERSION": "#1 SMP PREEMPT Wed Oct 22 19:10:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vivo.market.name=iQOO 15\nro.vivo.os.build.display.id=OriginOS 6"
+    "CUSTOM_PROPS": "ro.vivo.market.name=iQOO 15\nro.vivo.os.build.display.id=OriginOS 6",
+    "IDENT_SERIAL_PREFIX": "10HE",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "iqoo_13",
@@ -1117,7 +1174,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-iqoo13",
     "KERNEL_VERSION": "#1 SMP PREEMPT Wed Jan 15 18:20:00 CST 2025",
-    "CUSTOM_PROPS": "ro.vivo.market.name=iQOO 13\nro.vivo.os.build.display.id=OriginOS 5"
+    "CUSTOM_PROPS": "ro.vivo.market.name=iQOO 13\nro.vivo.os.build.display.id=OriginOS 5",
+    "IDENT_SERIAL_PREFIX": "10HE",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "rog_9_pro",
@@ -1173,7 +1233,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-rog9",
     "KERNEL_VERSION": "#1 SMP PREEMPT Mon Jan 20 08:30:00 UTC 2025",
-    "CUSTOM_PROPS": "ro.product.asus.series=ROG Phone 9\nro.vendor.asus.gaming=1"
+    "CUSTOM_PROPS": "ro.product.asus.series=ROG Phone 9\nro.vendor.asus.gaming=1",
+    "IDENT_SERIAL_PREFIX": "M",
+    "IDENT_IMEI_TAC": "35678901",
+    "IDENT_MAC_OUI": "F8:E0:79"
   },
   {
     "id": "legion_y700_gen4",
@@ -1229,7 +1292,10 @@
     "SOC_MACHINE": "SM8750",
     "KERNEL_RELEASE": "6.6.30-android15-8-y700g4",
     "KERNEL_VERSION": "#1 SMP PREEMPT Mon May 12 14:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.product.marketname=拯救者 Y700 四代"
+    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.product.marketname=拯救者 Y700 四代",
+    "IDENT_SERIAL_PREFIX": "9",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "legion_y700_gen3",
@@ -1285,7 +1351,10 @@
     "SOC_MACHINE": "SM8650",
     "KERNEL_RELEASE": "6.1.68-android14-11-y700",
     "KERNEL_VERSION": "#1 SMP PREEMPT Wed Nov 20 16:00:00 CST 2024",
-    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.product.marketname=拯救者 Y700"
+    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.product.marketname=拯救者 Y700",
+    "IDENT_SERIAL_PREFIX": "9",
+    "IDENT_IMEI_TAC": "86123456",
+    "IDENT_MAC_OUI": "3C:5A:B4"
   },
   {
     "id": "xiaomi_pad_7_pro",
@@ -1341,6 +1410,9 @@
     "SOC_MACHINE": "SM8635",
     "KERNEL_RELEASE": "6.1.75-android14-11-muyu",
     "KERNEL_VERSION": "#1 SMP PREEMPT Tue Jan 14 10:00:00 CST 2025",
-    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.miui.ui.version.code=15\nro.product.marketname=Xiaomi Pad 7 Pro"
+    "CUSTOM_PROPS": "ro.build.characteristics=tablet\nro.miui.ui.version.code=15\nro.product.marketname=Xiaomi Pad 7 Pro",
+    "IDENT_SERIAL_PREFIX": "",
+    "IDENT_IMEI_TAC": "86201234",
+    "IDENT_MAC_OUI": "3C:BD:3E"
   }
 ]

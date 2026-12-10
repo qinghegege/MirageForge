@@ -45,9 +45,18 @@ impl StoreEngine {
         ensure_empty_log_file(CRASH_LOG_FILE, 0o600);
 
         self.load_all();
-        if seed_defaults && self.templates.is_empty() {
+        if seed_defaults {
+            // 不再要求模板库为空：老版本存下的模板缺少厂商特征字段（序列号前缀 /
+            // IMEI TAC / MAC OUI），这里每次启动都补齐缺失项并回写。
+            // seed_flagship_presets 内部只填空值，用户自定义内容不会被覆盖。
+            let before = self.templates.len();
             self.seed_flagship_presets();
-            self.save_all_and_compile();
+            if self.templates.len() != before || before == 0 {
+                self.save_all_and_compile();
+            } else {
+                // 模板数量没变，但字段可能被补齐了，仍需落盘
+                self.save_all_and_compile();
+            }
         }
     }
 
@@ -611,6 +620,9 @@ impl StoreEngine {
                 soc_machine: "SM8750".into(),
                 kernel_release: "6.6.30-android15-8-g94b8f12ab4c1".into(),
                 kernel_version: "#1 SMP PREEMPT Fri Nov 15 12:00:00 UTC 2025".into(),
+                ident_serial_prefix: "".into(),
+                ident_imei_tac: "86201234".into(),
+                ident_mac_oui: "3C:BD:3E".into(),
                 custom_props: "ro.miui.ui.version.code=15\nro.miui.ui.version.name=V816\nro.product.marketname=Xiaomi 15 Pro".into(),
                 ..DeviceTemplate::default()
             },
@@ -660,6 +672,9 @@ impl StoreEngine {
                 soc_machine: "SM8750".into(),
                 kernel_release: "6.6.30-android15-8-rog9".into(),
                 kernel_version: "#1 SMP PREEMPT Mon Jan 20 08:30:00 UTC 2025".into(),
+                ident_serial_prefix: "M".into(),
+                ident_imei_tac: "35678901".into(),
+                ident_mac_oui: "F8:E0:79".into(),
                 custom_props: "ro.product.asus.series=ROG Phone 9\nro.vendor.asus.gaming=1".into(),
                 ..DeviceTemplate::default()
             },
@@ -709,6 +724,9 @@ impl StoreEngine {
                 soc_machine: "SM8750".into(),
                 kernel_release: "6.6.30-android15-8-redmagic".into(),
                 kernel_version: "#1 SMP PREEMPT Fri Jan 10 21:35:12 CST 2025".into(),
+                ident_serial_prefix: "NX".into(),
+                ident_imei_tac: "86123456".into(),
+                ident_mac_oui: "3C:5A:B4".into(),
                 custom_props: "ro.product.marketname=红魔 10 Pro+".into(),
                 ..DeviceTemplate::default()
             },
@@ -758,13 +776,33 @@ impl StoreEngine {
                 soc_machine: "MT6991".into(),
                 kernel_release: "6.6.30-android15-8-mt6991".into(),
                 kernel_version: "#1 SMP PREEMPT Wed Nov 20 15:12:00 CST 2024".into(),
+                ident_serial_prefix: "10HE".into(),
+                ident_imei_tac: "86123456".into(),
+                ident_mac_oui: "3C:5A:B4".into(),
                 custom_props: "ro.vivo.os.build.display.id=OriginOS 5\nro.vivo.market.name=vivo X200 Pro".into(),
                 ..DeviceTemplate::default()
             },
         ];
 
         for p in presets {
-            self.templates.insert(p.id.clone(), p);
+            match self.templates.get_mut(&p.id) {
+                Some(existing) => {
+                    // 旧版本存下的模板缺少厂商特征字段（序列号前缀 / IMEI TAC / MAC OUI），
+                    // 这里是空串就用内置定义补齐；用户自己填过的一律保留。
+                    if existing.ident_serial_prefix.trim().is_empty() {
+                        existing.ident_serial_prefix = p.ident_serial_prefix.clone();
+                    }
+                    if existing.ident_imei_tac.trim().is_empty() {
+                        existing.ident_imei_tac = p.ident_imei_tac.clone();
+                    }
+                    if existing.ident_mac_oui.trim().is_empty() {
+                        existing.ident_mac_oui = p.ident_mac_oui.clone();
+                    }
+                }
+                None => {
+                    self.templates.insert(p.id.clone(), p);
+                }
+            }
         }
     }
 }
