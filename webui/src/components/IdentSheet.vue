@@ -88,7 +88,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue';
+import { computed, reactive } from 'vue';
 import { X } from 'lucide-vue-next';
 import {
   IDENT_ITEMS,
