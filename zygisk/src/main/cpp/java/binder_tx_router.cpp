@@ -444,9 +444,28 @@ jboolean hook_BinderProxy_transactNative(
             return ok;
         }
     }
-    if (hit_tel && binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
-        handle_telephony_string_reply(env, replyObj, "IMEI");
-        return ok;
+    if (hit_tel) {
+        // Android 10+ 的设备标识走向被拆开了：
+        //   Build.getSerial()          -> IDeviceIdentifiersPolicyService.getSerialForPackage
+        //   TelephonyManager.getImei() -> ITelephony.getImeiForSlot
+        // IPhoneSubInfo 只是老路径，很多机型已经不走它。
+        const bool d_sub = binder_proxy_has_desc(
+            env, thiz, "com.android.internal.telephony.IPhoneSubInfo");
+        const bool d_idp = binder_proxy_has_desc(
+            env, thiz, "android.os.IDeviceIdentifiersPolicyService");
+        const bool d_tel = binder_proxy_has_desc(
+            env, thiz, "com.android.internal.telephony.ITelephony");
+
+        if (__builtin_expect(g_cfg.probe.enabled, 0) && d_tel) {
+            emit_probe("TEL_CALL", "ITelephony", "code=" + std::to_string(code));
+        }
+        // IDeviceIdentifiersPolicyService 只有 getSerialForPackage 返回 String，改写安全
+        if (d_sub || d_idp) {
+            handle_telephony_string_reply(env, replyObj, "IMEI");
+            return ok;
+        }
+        // ITelephony 方法太多（多数不返回 String），异常包伪造会把别的方法搞坏，
+        // 先只做观测，等拿到 code 再精确放行。
     }
     if (hit_am && binder_proxy_has_desc(env, thiz, "android.app.IActivityManager")) {
         handle_am_get_memory_info_reply(env, replyObj);
