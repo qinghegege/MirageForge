@@ -19,6 +19,7 @@
 #include "graphics/opencl_hook.hpp"
 #include "graphics/vulkan_hook.hpp"
 #include "java/binder_tx_router.hpp"
+#include "java/mediadrm_hook.hpp"
 #include "java/jvm_art.hpp"
 #include "linker/elf_got_patcher.hpp"
 #include "linker/linker_plt.hpp"
@@ -329,6 +330,9 @@ public:
         }
         if (will_hook_binder) {
             install_binder_tx_router(api, env);
+        }
+        if (needs_mediadrm_hook()) {
+            install_mediadrm_hook(api, env);
         }
         if (needs_display_lazy_hook()) {
             try_lazy_spoof_display_modes();

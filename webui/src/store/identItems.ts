@@ -123,11 +123,9 @@ export const IDENT_ITEMS: IdentItem[] = [
     note: '厂商私有接口未定位',
     gen: randUuid,
   },
-  {
-    key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'libmediadrm', kind: 'hook', ready: false,
-    note: 'MediaDrm 走 native Binder（BpMediaDrm），Java 层拦不到，需 PLT hook libmediadrm',
-    gen: () => randHex(64),
-  },
+  // MediaDrm 的取值走 native Binder，Java 层钩子看不到，
+  // 但 JNI 方法 native_getStringProperty 本身在 java 侧可钩，直接在 JNI 层换值。
+  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm JNI', kind: 'hook', ready: true, gen: () => randHex(64) },
   { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: genImei },
   {
     key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', ready: false,
