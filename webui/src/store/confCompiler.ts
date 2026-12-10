@@ -125,6 +125,7 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
   const processScope = sanitizeProcessScope(raw.processScope);
   const processRules = sanitizeProcessRules(raw.processRules);
   const overrides = normalizeAppOverrides(raw.overrides);
+  const ident = Boolean(raw.ident);
 
   const out: AppRoute = {
     tplId: String(raw.tplId),
@@ -138,10 +139,12 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
     mem,
     vfsNodes,
     probe: Boolean(raw.probe),
+    ident,
     sdkSpoof: Boolean(raw.sdkSpoof) && build,
     hdrSpoof: Boolean(raw.hdrSpoof) && (build || gl),
     refreshRate: build || gl ? sanitizeRefreshRate(raw.refreshRate) : 0,
-    mountNs: Boolean(raw.mountNs) && vfs,
+    // 标识符层同样依赖私有挂载命名空间，即使不开 CPU/内存节点也要保留 mountNs
+    mountNs: Boolean(raw.mountNs) && (vfs || ident),
     processScope,
   };
   if (processRules.length > 0) {
@@ -154,7 +157,7 @@ export function normalizeAppRoute(raw: Partial<AppRoute> & { tplId: string }): A
 }
 
 export function isRouteAnyEnabled(r: AppRoute): boolean {
-  return Boolean(r.build || r.gl || r.cpu || r.mem || r.vfsNodes || r.probe);
+  return Boolean(r.build || r.gl || r.cpu || r.mem || r.vfsNodes || r.probe || r.ident);
 }
 
 function parseFingerprintTypeTags(fp: string): [string, string] | null {
