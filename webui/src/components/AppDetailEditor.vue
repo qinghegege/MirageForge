@@ -23,6 +23,7 @@ import {
   RefreshCw,
 } from 'lucide-vue-next';
 import LeftToggleRow from './LeftToggleRow.vue';
+import IdentSheet from './IdentSheet.vue';
 import { useI18n } from '../i18n';
 import { showToast, triggerHaptic, type InstalledAppInfo } from '../bridge/ksu-io';
 import {
@@ -62,147 +63,18 @@ const overrideRamStr = ref('');
 const overrideCoresStr = ref('');
 const overrideCustomProps = ref('');
 
-// ===== 标识符层：逐项开关 + 手动值 + 随机生成 =====
+// 标识符二级面板：独立子组件 + v-if 隔离，弹窗即使出错也不影响本页渲染
 const showIdentSheet = ref(false);
-const identOn = reactive<Record<string, boolean>>({});
-const identVals = reactive<Record<string, string>>({});
 let identPressTimer: ReturnType<typeof setTimeout> | null = null;
 let identPressTriggered = false;
 let identStartX = 0;
 let identStartY = 0;
-
-function randBytes(n: number): Uint8Array {
-  const a = new Uint8Array(n);
-  crypto.getRandomValues(a);
-  return a;
-}
-function randHex(n: number): string {
-  return Array.from(randBytes(Math.ceil(n / 2)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .slice(0, n);
-}
-function randDigits(n: number): string {
-  return Array.from(randBytes(n)).map((b) => String(b % 10)).join('');
-}
-function randUuid(): string {
-  const a = randBytes(16);
-  a[6] = (a[6] & 0x0f) | 0x40;
-  a[8] = (a[8] & 0x3f) | 0x80;
-  const h = Array.from(a).map((b) => b.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-function randMac(): string {
-  const a = randBytes(6);
-  a[0] = (a[0] & 0xfc) | 0x02;
-  return Array.from(a).map((b) => b.toString(16).padStart(2, '0')).join(':');
-}
-function randImei(): string {
-  let body = randDigits(14);
-  if (body[0] === '0') body = '3' + body.slice(1);
-  let sum = 0;
-  for (let i = body.length - 1, dbl = true; i >= 0; i--, dbl = !dbl) {
-    let d = body.charCodeAt(i) - 48;
-    if (dbl) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-  }
-  return body + ((10 - (sum % 10)) % 10);
-}
-
-type IdentKind = 'mount' | 'hook';
-const IDENT_ITEMS: { key: string; label: string; hint: string; kind: IdentKind; gen: () => string }[] = [
-  // --- 零脏页类：走私有 MountNS（属性区副本 / 伪文件），不挂 PLT、可零驻留 ---
-  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', gen: () => 'SM' + randHex(8).toUpperCase() },
-  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: '属性 + sysfs', kind: 'mount', gen: randMac },
-  { key: 'MAC_BT', label: '蓝牙 MAC', hint: '属性 ro.boot.btmacaddr', kind: 'mount', gen: randMac },
-  { key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/sys/…/boot_id', kind: 'mount', gen: randUuid },
-  // --- Hook 类：值由系统服务返回，必须进程内拦截 ---
-  { key: 'ANDROID_ID', label: 'Android ID', hint: 'Settings.Secure', kind: 'hook', gen: () => randHex(16) },
-  { key: 'GAID', label: '广告 ID (GAID)', hint: 'AdvertisingIdClient', kind: 'hook', gen: randUuid },
-  { key: 'APPSET_ID', label: 'App Set ID', hint: 'AppSetIdClient', kind: 'hook', gen: randUuid },
-  { key: 'GSF_ID', label: 'GSF ID', hint: 'Gservices', kind: 'hook', gen: () => randDigits(19) },
-  { key: 'OAID', label: 'OAID', hint: '厂商 MSA 服务', kind: 'hook', gen: randUuid },
-  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', gen: () => randHex(64) },
-  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', gen: randImei },
-  { key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', gen: () => randHex(14).toUpperCase() },
-  { key: 'RANDID', label: '随机设备 ID', hint: 'SDK 自取', kind: 'hook', gen: () => randHex(16) },
-];
-
-const IDENT_GROUPS = computed(() => [
-  {
-    kind: 'mount' as IdentKind,
-    title: '零脏页 · 挂载层',
-    note: '私有命名空间内覆写，不常驻 so、可零驻留',
-    items: IDENT_ITEMS.filter((i) => i.kind === 'mount'),
-  },
-  {
-    kind: 'hook' as IdentKind,
-    title: '进程内 Hook',
-    note: '值由系统服务返回，需 Hook 引擎（当前版本仅存值，尚未拦截）',
-    items: IDENT_ITEMS.filter((i) => i.kind === 'hook'),
-  },
-]);
-
-function syncIdentDrafts() {
-  const r = currentRoute.value;
-  const enabledCsv = (r?.identEnabled || '').trim();
-  const enabledSet = new Set(
-    (enabledCsv ? enabledCsv.split(',') : IDENT_ITEMS.map((i) => i.key.toLowerCase()))
-      .map((x) => x.trim().toLowerCase())
-      .filter(Boolean)
-  );
-  const customMap: Record<string, string> = {};
-  for (const line of (r?.identCustom || '').split('\n')) {
-    const eq = line.indexOf('=');
-    if (eq > 0) customMap[line.slice(0, eq).trim().toUpperCase()] = line.slice(eq + 1).trim();
-  }
-  for (const it of IDENT_ITEMS) {
-    identOn[it.key] = enabledSet.has(it.key.toLowerCase());
-    identVals[it.key] = customMap[it.key] || '';
-  }
-}
+let lastIdentTap = 0;
 
 function openIdentSheet() {
-  syncIdentDrafts();
   showIdentSheet.value = true;
   triggerHaptic('medium');
 }
-
-function identRoll(it: { key: string; gen: () => string }) {
-  identVals[it.key] = it.gen();
-  identOn[it.key] = true;
-  triggerHaptic('light');
-}
-
-function identRollAll() {
-  for (const it of IDENT_ITEMS) {
-    if (identOn[it.key]) identVals[it.key] = it.gen();
-  }
-  triggerHaptic('success');
-  showToast('已为开启的项生成新值，点「保存」后生效');
-}
-
-async function saveIdentSheet() {
-  if (!props.app || !currentRoute.value) return;
-  const enabled = IDENT_ITEMS.filter((i) => identOn[i.key]).map((i) => i.key.toLowerCase());
-  const custom = IDENT_ITEMS.filter((i) => (identVals[i.key] || '').trim())
-    .map((i) => `${i.key}=${identVals[i.key].trim()}`)
-    .join('\n');
-  const draft: AppRoute = {
-    ...currentRoute.value,
-    ident: true,
-    mountNs: true,
-    identEnabled: enabled.join(','),
-    identCustom: custom,
-  };
-  await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
-  showIdentSheet.value = false;
-  showToast('已保存标识符配置，重启应用后生效');
-}
-
 function clearIdentPress() {
   if (identPressTimer) {
     clearTimeout(identPressTimer);
@@ -230,7 +102,6 @@ function onIdentRowPointerUp() {
     identPressTriggered = false;
     return;
   }
-  // 双击检测
   const now = Date.now();
   if (now - lastIdentTap < 320) {
     lastIdentTap = 0;
@@ -239,9 +110,20 @@ function onIdentRowPointerUp() {
     lastIdentTap = now;
   }
 }
-let lastIdentTap = 0;
-const identCustomDraft = ref('');
-const identSeedDraft = ref('');
+
+async function onIdentSave(payload: { enabled: string; custom: string }) {
+  if (!props.app || !currentRoute.value) return;
+  const draft: AppRoute = {
+    ...currentRoute.value,
+    ident: true,
+    mountNs: true,
+    identEnabled: payload.enabled,
+    identCustom: payload.custom,
+  };
+  await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
+  showIdentSheet.value = false;
+  showToast('已保存标识符配置，重启应用后生效');
+}
 const processRulesDraft = ref('');
 
 // 系统属性行双击 / 长按手势状态
@@ -379,7 +261,6 @@ function syncDrafts() {
   overrideRamStr.value = ovr?.ramGb ? String(ovr.ramGb) : '';
   overrideCoresStr.value = ovr?.cpuCores ? String(ovr.cpuCores) : '';
   overrideCustomProps.value = ovr?.customProps || '';
-  syncIdentDrafts();
   processRulesDraft.value = currentRoute.value?.processRules || '';
 }
 
@@ -734,34 +615,6 @@ async function saveOverrides() {
   showToast(isAppOverridesEmpty(parsed) ? '已清空本应用局部覆写' : '已保存本应用专属局部覆写');
 }
 
-function randomizeIdentSeed() {
-  const arr = new Uint8Array(32);
-  crypto.getRandomValues(arr);
-  identSeedDraft.value = Array.from(arr)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  triggerHaptic('light');
-  showToast('已生成新种子，点「保存标识符」后重启应用生效');
-}
-
-async function saveIdent() {
-  if (!props.app || !currentRoute.value) return;
-  triggerHaptic('medium');
-  const draft: AppRoute = {
-    ...currentRoute.value,
-    ident: true,
-    mountNs: true,
-    identSeed: identSeedDraft.value.trim() || currentRoute.value.identSeed || '',
-    identCustom: identCustomDraft.value.trim(),
-  };
-  await updateAppRouteViaCli(props.app.packageName, normalizeAppRoute(draft), false);
-  showToast(
-    draft.identCustom
-      ? '已保存：手动指定的值优先生效，其余仍按种子派生'
-      : '已保存：全部标识符按种子派生（永久稳定）'
-  );
-}
-
 async function clearOverrides() {
   overrideRamStr.value = '';
   overrideCoresStr.value = '';
@@ -1034,7 +887,7 @@ function formatRuntimeTime(ts: number): string {
                   :model-value="Boolean(currentRoute.ident)"
                   title="标识符伪装（双击 / 长按逐项设置）"
                   :badge="currentRoute.ident ? (currentRoute.mountNs ? 'MountNS' : '需 MountNS') : ''"
-                  description="序列号 / IMEI / MAC / android_id / boot_id 等，只对当前应用生效；双击或长按此行可逐项配置"
+                  description="序列号 / IMEI / MAC / android_id / boot_id 等，只对当前应用生效；双击或长按此行逐项配置"
                   @update:model-value="(v) => updateSwitch('ident', v)"
                 />
               </div>
@@ -1214,75 +1067,6 @@ function formatRuntimeTime(ts: number): string {
           </div>
         </div>
 
-        <!-- 标识符逐项配置（双击 / 长按标识符行触发） -->
-        <Transition name="view-morph">
-          <div v-if="showIdentSheet && currentRoute" class="mode-sheet-backdrop" @click.self="showIdentSheet = false">
-            <div class="mode-sheet liquid-glass liquid-glass-elevated">
-              <div class="sheet-head">
-                <div>
-                  <h3>标识符伪装</h3>
-                  <p>只对当前应用生效；留空则由种子派生（永久稳定），点 ↻ 生成新值</p>
-                </div>
-                <button class="sheet-close tactile-press" @click="showIdentSheet = false">
-                  <X :size="16" />
-                </button>
-              </div>
-
-              <div style="max-height: 54vh; overflow-y: auto; padding-right: 2px">
-                <div v-for="grp in IDENT_GROUPS" :key="grp.kind" style="margin-bottom: 14px">
-                  <div style="display: flex; align-items: baseline; gap: 8px; margin: 4px 0 8px">
-                    <span
-                      :style="{
-                        fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '8px',
-                        background: grp.kind === 'mount' ? 'rgba(80,200,140,.18)' : 'rgba(255,170,60,.18)',
-                        color: grp.kind === 'mount' ? '#2e9e6b' : '#c47c12',
-                      }"
-                    >{{ grp.title }}</span>
-                    <span style="font-size: 10px; opacity: 0.55; flex: 1">{{ grp.note }}</span>
-                  </div>
-                <div v-for="it in grp.items" :key="it.key" style="margin-bottom: 12px">
-                  <div style="display: flex; align-items: center; gap: 10px">
-                    <span style="flex: 1; font-size: 13px; font-weight: 600">{{ it.label }}</span>
-                    <span style="font-size: 10px; opacity: 0.5">{{ it.hint }}</span>
-                    <button
-                      class="tactile-press"
-                      :style="{
-                        width: '42px', height: '24px', borderRadius: '12px', border: 'none', position: 'relative',
-                        background: identOn[it.key] ? '#4f8cff' : 'rgba(128,128,128,0.35)',
-                        transition: 'background .2s',
-                      }"
-                      @click="identOn[it.key] = !identOn[it.key]"
-                    >
-                      <span
-                        :style="{
-                          position: 'absolute', top: '3px', left: identOn[it.key] ? '21px' : '3px',
-                          width: '18px', height: '18px', borderRadius: '50%', background: '#fff',
-                          transition: 'left .2s',
-                        }"
-                      />
-                    </button>
-                  </div>
-                  <div v-if="identOn[it.key]" style="display: flex; gap: 8px; margin-top: 6px">
-                    <input
-                      v-model="identVals[it.key]"
-                      class="liquid-input"
-                      style="flex: 1; font-family: monospace; font-size: 12px"
-                      placeholder="留空 = 按种子派生"
-                    />
-                    <button class="btn-ovr-clear tactile-press" @click="identRoll(it)">↻</button>
-                  </div>
-                </div>
-                </div>
-              </div>
-
-              <div class="ovr-actions" style="margin-top: 10px">
-                <button class="btn-ovr-clear tactile-press" @click="identRollAll">全部随机</button>
-                <button class="btn-ovr-save tactile-press" @click="saveIdentSheet">保存</button>
-              </div>
-            </div>
-          </div>
-        </Transition>
-
         <!-- 3. 系统属性三引擎模式选择器（双击 / 长按触发） -->
         <Transition name="view-morph">
           <div
@@ -1374,6 +1158,14 @@ function formatRuntimeTime(ts: number): string {
         </Transition>
       </div>
     </Transition>
+
+    <IdentSheet
+      v-if="showIdentSheet && currentRoute"
+      :enabled-text="currentRoute.identEnabled || ''"
+      :custom-text="currentRoute.identCustom || ''"
+      @close="showIdentSheet = false"
+      @save="onIdentSave"
+    />
   </Teleport>
 </template>
 
