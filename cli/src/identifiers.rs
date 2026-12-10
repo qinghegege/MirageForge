@@ -254,7 +254,10 @@ pub fn sanitize_ident_enabled(raw: &str) -> String {
         .filter(|k| raw.split(',').map(|x| x.trim()).any(|x| x.eq_ignore_ascii_case(k)))
         .collect();
     if kept.is_empty() {
-        kept = IDENT_KEYS.to_vec();
+        // 默认只开「零脏页组」：这四项走私有 MountNS，不安装任何 JNI/Binder hook。
+        // Hook 组（imei/meid/android_id/gaid/oaid/drm…）必须显式勾选，
+        // 因为它们依赖 Binder/ART 拦截，风险高一档，默认不启用以保证开箱不崩。
+        kept = vec!["serial", "mac_wlan0", "mac_bt", "boot_id"];
     }
     kept.join(",")
 }

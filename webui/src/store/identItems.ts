@@ -78,7 +78,8 @@ export function parseIdentState(enabledCsv: string, customText: string) {
   const vals: Record<string, string> = {};
   const csv = (enabledCsv || '').trim();
   const set = new Set(
-    (csv ? csv.split(',') : IDENT_ITEMS.map((i) => i.key.toLowerCase()))
+    // 默认只勾「零脏页组」，与 CLI 的 sanitize_ident_enabled 保持一致
+    (csv ? csv.split(',') : IDENT_MOUNT_ITEMS.map((i) => i.key.toLowerCase()))
       .map((x) => x.trim().toLowerCase())
       .filter(Boolean)
   );
