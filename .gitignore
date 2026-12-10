@@ -7,10 +7,6 @@ module/bin/
 module/system/
 module/webroot/
 
-# 如果 CI 动态拉取 zygisk.hpp，忽略本地拉取的副本
-zygisk/src/main/cpp/zygisk.hpp
-zygisk/src/main/cpp/include/zygisk.hpp
-
 # =============================================================================
 # 2. C++ / CMake / Android NDK 构建缓存
 # =============================================================================

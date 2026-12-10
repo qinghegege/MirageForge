@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2025-2026 jjh138792
+// MirageForge: https://github.com/jjh138792/MirageForge
+
+#pragma once
+
+#include <atomic>
+#include <jni.h>
+#include "zygisk.hpp"
+
+namespace mirage {
+
+extern std::atomic<bool> g_binder_router_hooked;
+extern std::atomic<bool> g_binder_mem_hooked;
+extern std::atomic<bool> g_binder_pm_hooked;
+
+bool needs_am_mem_binder_route() noexcept;
+bool needs_pm_feature_binder_route() noexcept;
+bool needs_binder_tx_router() noexcept;
+
+bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env);
+
+} // namespace mirage

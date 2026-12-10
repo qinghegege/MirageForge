@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2025-2026 jjh138792
+// MirageForge: https://github.com/jjh138792/MirageForge
+
+#include "java/binder_tx_router.hpp"
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include "core/config.hpp"
+#include "core/logger.hpp"
+
+namespace mirage {
+
+std::atomic<bool> g_binder_router_hooked{false};
+std::atomic<bool> g_binder_mem_hooked{false};
+std::atomic<bool> g_binder_pm_hooked{false};
+
+namespace {
+
+using PFN_BinderProxy_transactNative = jboolean (*)(
+    JNIEnv *env, jobject thiz, jint code, jobject dataObj, jobject replyObj, jint flags);
+
+PFN_BinderProxy_transactNative orig_BinderProxy_transactNative = nullptr;
+
+// 动态反射的系统服务事务号（跨 Android 8~17 自动适配）
+jint g_tx_get_memory_info    = -1;
+jint g_tx_has_system_feature = -1;
+
+// 通用 Parcel / BinderProxy JNI 引用
+jclass    g_cls_parcel               = nullptr;
+jmethodID g_mid_parcel_data_pos      = nullptr;
+jmethodID g_mid_parcel_set_pos       = nullptr;
+jmethodID g_mid_parcel_set_size      = nullptr;
+jmethodID g_mid_parcel_read_int      = nullptr;
+jmethodID g_mid_parcel_read_str      = nullptr;
+jmethodID g_mid_parcel_enforce_iface = nullptr;
+jmethodID g_mid_parcel_write_no_ex   = nullptr;
+jmethodID g_mid_parcel_write_int     = nullptr;
+
+jclass    g_cls_binder_proxy = nullptr;
+jmethodID g_mid_bp_get_desc  = nullptr;
+jstring   g_jstr_ipm_desc    = nullptr;
+
+// Route 1: IActivityManager.getMemoryInfo 专用引用
+jclass    g_cls_memory_info        = nullptr;
+jmethodID g_mid_meminfo_ctor       = nullptr;
+jmethodID g_mid_meminfo_read       = nullptr;
+jmethodID g_mid_meminfo_write      = nullptr;
+jfieldID  g_fid_meminfo_avail      = nullptr;
+jfieldID  g_fid_meminfo_total      = nullptr;
+jfieldID  g_fid_meminfo_thresh     = nullptr;
+jfieldID  g_fid_meminfo_low        = nullptr;
+jfieldID  g_fid_meminfo_advertised = nullptr;
+
+bool binder_proxy_has_desc(JNIEnv *env, jobject binder_proxy, const char *expected) {
+    auto desc_obj = static_cast<jstring>(env->CallObjectMethod(binder_proxy, g_mid_bp_get_desc));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    if (!desc_obj) return false;
+    bool matched = false;
+    const char *desc_c = env->GetStringUTFChars(desc_obj, nullptr);
+    if (desc_c) {
+        matched = (std::strcmp(desc_c, expected) == 0);
+        env->ReleaseStringUTFChars(desc_obj, desc_c);
+    }
+    env->DeleteLocalRef(desc_obj);
+    return matched;
+}
+
+// ============================================================================
+// Route 1: IActivityManager.getMemoryInfo（真实已用内存扣减法）
+// ============================================================================
+void handle_am_get_memory_info_reply(JNIEnv *env, jobject replyObj) {
+    if (!g_cls_memory_info || !replyObj) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    auto restore_pos = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) {
+        restore_pos();
+        return;
+    }
+
+    jint has_info = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || has_info == 0) {
+        restore_pos();
+        return;
+    }
+
+    jobject mem_info = env->NewObject(g_cls_memory_info, g_mid_meminfo_ctor);
+    if (env->ExceptionCheck() || !mem_info) {
+        restore_pos();
+        return;
+    }
+
+    env->CallVoidMethod(mem_info, g_mid_meminfo_read, replyObj);
+    if (env->ExceptionCheck()) {
+        env->DeleteLocalRef(mem_info);
+        restore_pos();
+        return;
+    }
+
+    jlong real_total  = env->GetLongField(mem_info, g_fid_meminfo_total);
+    jlong real_avail  = env->GetLongField(mem_info, g_fid_meminfo_avail);
+    jlong real_thresh = env->GetLongField(mem_info, g_fid_meminfo_thresh);
+
+    uint64_t phys_bytes = static_cast<uint64_t>(g_cfg.vfs.ram_gb) * 1024ULL * 1024ULL * 1024ULL;
+    uint64_t target_total = (phys_bytes * 935ULL) / 1000ULL;
+
+    uint64_t target_avail = (target_total * 58ULL) / 100ULL;
+    if (real_total > 0 && real_avail >= 0 && real_avail <= real_total) {
+        uint64_t real_total_u = static_cast<uint64_t>(real_total);
+        uint64_t real_avail_u = static_cast<uint64_t>(real_avail);
+        uint64_t real_used_u  = real_total_u - real_avail_u;
+
+        if (target_total > real_total_u && target_total > real_used_u) {
+            target_avail = target_total - real_used_u;
+            uint64_t min_avail = (target_total * 38ULL) / 100ULL;
+            uint64_t max_avail = (target_total * 78ULL) / 100ULL;
+            if (target_avail < min_avail) target_avail = min_avail;
+            if (target_avail > max_avail) target_avail = max_avail;
+        } else {
+            double avail_ratio = static_cast<double>(real_avail_u) / static_cast<double>(real_total_u);
+            if (avail_ratio < 0.20) avail_ratio = 0.20;
+            if (avail_ratio > 0.80) avail_ratio = 0.80;
+            target_avail = static_cast<uint64_t>(static_cast<double>(target_total) * avail_ratio);
+        }
+    }
+
+    uint64_t target_thresh = target_total / 16ULL;
+    if (real_total > 0 && real_thresh > 0 && real_thresh < real_total) {
+        double t_ratio = static_cast<double>(real_thresh) / static_cast<double>(real_total);
+        if (t_ratio < 0.02) t_ratio = 0.02;
+        if (t_ratio > 0.20) t_ratio = 0.20;
+        target_thresh = static_cast<uint64_t>(static_cast<double>(target_total) * t_ratio);
+    }
+
+    env->SetLongField(mem_info, g_fid_meminfo_total, static_cast<jlong>(target_total));
+    env->SetLongField(mem_info, g_fid_meminfo_avail, static_cast<jlong>(target_avail));
+    env->SetLongField(mem_info, g_fid_meminfo_thresh, static_cast<jlong>(target_thresh));
+    if (g_fid_meminfo_low) {
+        env->SetBooleanField(mem_info, g_fid_meminfo_low,
+                             target_avail <= target_thresh ? JNI_TRUE : JNI_FALSE);
+    }
+    if (g_fid_meminfo_advertised) {
+        env->SetLongField(mem_info, g_fid_meminfo_advertised, static_cast<jlong>(phys_bytes));
+    }
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_int, static_cast<jint>(1));
+    env->CallVoidMethod(mem_info, g_mid_meminfo_write, replyObj, static_cast<jint>(1));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("AM_MEMINFO", "ActivityManager.getMemoryInfo",
+                   std::to_string(g_cfg.vfs.ram_gb) + "GB (avail=" +
+                       std::to_string(target_avail / (1024ULL * 1024ULL)) + "MB)");
+    }
+
+    env->DeleteLocalRef(mem_info);
+}
+
+// ============================================================================
+// Route 2: IPackageManager.hasSystemFeature(String name, int version)
+// 严格按显式开启的 HDR 或已填写参数的 GLES/Vulkan FULL 放行，空配置绝不介入
+// ============================================================================
+bool should_override_pm_feature(const std::string &feat, jint ver) noexcept {
+    if ((g_cfg.build.enabled || g_cfg.gl.enabled) &&
+        g_cfg.gl.enable_hdr_spoof &&
+        feat == "android.hardware.display.hdr") {
+        return true;
+    }
+    if (g_cfg.gl.enabled && g_cfg.gl.gpu_mode == GpuSpoofMode::FULL) {
+        if (g_cfg.gl.has_any_gles() && feat == "android.hardware.opengles.aep") {
+            return true;
+        }
+        if (g_cfg.gl.has_any_vulkan()) {
+            if (feat == "android.hardware.vulkan.level" && ver <= 1) return true;
+            if (feat == "android.hardware.vulkan.compute" && ver <= 0) return true;
+        }
+    }
+    return false;
+}
+
+void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject replyObj) {
+    if (!dataObj || !replyObj || !g_jstr_ipm_desc || !g_mid_parcel_enforce_iface || !g_mid_parcel_read_str) {
+        return;
+    }
+
+    jint orig_data_pos = env->CallIntMethod(dataObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+
+    std::string feat_name;
+    jint feat_ver = 0;
+    bool parsed_req = false;
+
+    env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(dataObj, g_mid_parcel_enforce_iface, g_jstr_ipm_desc);
+    if (!env->ExceptionCheck()) {
+        auto feat_obj = static_cast<jstring>(env->CallObjectMethod(dataObj, g_mid_parcel_read_str));
+        if (!env->ExceptionCheck() && feat_obj) {
+            const char *cstr = env->GetStringUTFChars(feat_obj, nullptr);
+            if (cstr) {
+                feat_name = cstr;
+                env->ReleaseStringUTFChars(feat_obj, cstr);
+            }
+            env->DeleteLocalRef(feat_obj);
+            feat_ver = env->CallIntMethod(dataObj, g_mid_parcel_read_int);
+            if (!env->ExceptionCheck() && !feat_name.empty()) {
+                parsed_req = true;
+            }
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->CallVoidMethod(dataObj, g_mid_parcel_set_pos, orig_data_pos);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
+    if (!parsed_req || !should_override_pm_feature(feat_name, feat_ver)) {
+        return;
+    }
+
+    jint orig_reply_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    auto restore_reply = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_reply_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) {
+        restore_reply();
+        return;
+    }
+
+    jint cur_bool = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || cur_bool != 0) {
+        restore_reply();
+        return;
+    }
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_int, static_cast<jint>(1));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("PM_FEATURE", feat_name, "true (ver=" + std::to_string(feat_ver) + ")");
+    }
+}
+
+jboolean hook_BinderProxy_transactNative(
+    JNIEnv *env, jobject thiz, jint code, jobject dataObj, jobject replyObj, jint flags) {
+    if (!orig_BinderProxy_transactNative) return JNI_FALSE;
+    jboolean ok = orig_BinderProxy_transactNative(env, thiz, code, dataObj, replyObj, flags);
+
+    if (__builtin_expect(!ok || !env || !thiz || !replyObj, 0)) {
+        return ok;
+    }
+
+    const bool hit_am = (g_tx_get_memory_info > 0 && code == g_tx_get_memory_info && needs_am_mem_binder_route());
+    const bool hit_pm = (g_tx_has_system_feature > 0 && code == g_tx_has_system_feature && needs_pm_feature_binder_route());
+    if (__builtin_expect(!hit_am && !hit_pm, 1)) {
+        return ok;
+    }
+
+    ScopedHookGuard guard;
+    if (!guard || env->ExceptionCheck()) return ok;
+
+    if (hit_am && binder_proxy_has_desc(env, thiz, "android.app.IActivityManager")) {
+        handle_am_get_memory_info_reply(env, replyObj);
+        return ok;
+    }
+    if (hit_pm && binder_proxy_has_desc(env, thiz, "android.content.pm.IPackageManager")) {
+        handle_pm_has_system_feature_reply(env, dataObj, replyObj);
+        return ok;
+    }
+    return ok;
+}
+
+jint resolve_stub_tx_code(JNIEnv *env, const char *stub_cls_name, const char *field_name) {
+    jclass stub_cls = env->FindClass(stub_cls_name);
+    if (env->ExceptionCheck() || !stub_cls) {
+        env->ExceptionClear();
+        return -1;
+    }
+    jfieldID fid = env->GetStaticFieldID(stub_cls, field_name, "I");
+    if (env->ExceptionCheck() || !fid) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(stub_cls);
+        return -1;
+    }
+    jint code = env->GetStaticIntField(stub_cls, fid);
+    env->DeleteLocalRef(stub_cls);
+    if (env->ExceptionCheck() || code <= 0) {
+        env->ExceptionClear();
+        return -1;
+    }
+    return code;
+}
+
+bool init_binder_common_refs(JNIEnv *env) {
+    if (g_cls_parcel && g_cls_binder_proxy) return true;
+
+    jclass p_local  = env->FindClass("android/os/Parcel");
+    jclass bp_local = env->FindClass("android/os/BinderProxy");
+    if (env->ExceptionCheck() || !p_local || !bp_local) {
+        env->ExceptionClear();
+        if (p_local) env->DeleteLocalRef(p_local);
+        if (bp_local) env->DeleteLocalRef(bp_local);
+        return false;
+    }
+
+    g_cls_parcel       = static_cast<jclass>(env->NewGlobalRef(p_local));
+    g_cls_binder_proxy = static_cast<jclass>(env->NewGlobalRef(bp_local));
+    env->DeleteLocalRef(p_local);
+    env->DeleteLocalRef(bp_local);
+    if (!g_cls_parcel || !g_cls_binder_proxy) return false;
+
+    g_mid_parcel_data_pos      = env->GetMethodID(g_cls_parcel, "dataPosition", "()I");
+    g_mid_parcel_set_pos       = env->GetMethodID(g_cls_parcel, "setDataPosition", "(I)V");
+    g_mid_parcel_set_size      = env->GetMethodID(g_cls_parcel, "setDataSize", "(I)V");
+    g_mid_parcel_read_int      = env->GetMethodID(g_cls_parcel, "readInt", "()I");
+    g_mid_parcel_read_str      = env->GetMethodID(g_cls_parcel, "readString", "()Ljava/lang/String;");
+    g_mid_parcel_enforce_iface = env->GetMethodID(g_cls_parcel, "enforceInterface", "(Ljava/lang/String;)V");
+    g_mid_parcel_write_no_ex   = env->GetMethodID(g_cls_parcel, "writeNoException", "()V");
+    g_mid_parcel_write_int     = env->GetMethodID(g_cls_parcel, "writeInt", "(I)V");
+    g_mid_bp_get_desc          = env->GetMethodID(g_cls_binder_proxy, "getInterfaceDescriptor", "()Ljava/lang/String;");
+
+    if (env->ExceptionCheck() ||
+        !g_mid_parcel_data_pos || !g_mid_parcel_set_pos || !g_mid_parcel_set_size ||
+        !g_mid_parcel_read_int || !g_mid_parcel_write_no_ex || !g_mid_parcel_write_int ||
+        !g_mid_bp_get_desc) {
+        env->ExceptionClear();
+        return false;
+    }
+    return true;
+}
+
+bool init_am_meminfo_route(JNIEnv *env) {
+    jint tx_code = resolve_stub_tx_code(env, "android/app/IActivityManager$Stub", "TRANSACTION_getMemoryInfo");
+    if (tx_code <= 0) return false;
+
+    jclass mi_local = env->FindClass("android/app/ActivityManager$MemoryInfo");
+    if (env->ExceptionCheck() || !mi_local) {
+        env->ExceptionClear();
+        return false;
+    }
+    g_cls_memory_info = static_cast<jclass>(env->NewGlobalRef(mi_local));
+    env->DeleteLocalRef(mi_local);
+    if (!g_cls_memory_info) return false;
+
+    g_mid_meminfo_ctor   = env->GetMethodID(g_cls_memory_info, "<init>", "()V");
+    g_mid_meminfo_read   = env->GetMethodID(g_cls_memory_info, "readFromParcel", "(Landroid/os/Parcel;)V");
+    g_mid_meminfo_write  = env->GetMethodID(g_cls_memory_info, "writeToParcel", "(Landroid/os/Parcel;I)V");
+    g_fid_meminfo_avail  = env->GetFieldID(g_cls_memory_info, "availMem", "J");
+    g_fid_meminfo_total  = env->GetFieldID(g_cls_memory_info, "totalMem", "J");
+    g_fid_meminfo_thresh = env->GetFieldID(g_cls_memory_info, "threshold", "J");
+    g_fid_meminfo_low    = env->GetFieldID(g_cls_memory_info, "lowMemory", "Z");
+    if (env->ExceptionCheck() ||
+        !g_mid_meminfo_ctor || !g_mid_meminfo_read || !g_mid_meminfo_write ||
+        !g_fid_meminfo_avail || !g_fid_meminfo_total || !g_fid_meminfo_thresh) {
+        env->ExceptionClear();
+        return false;
+    }
+
+    g_fid_meminfo_advertised = env->GetFieldID(g_cls_memory_info, "advertisedMem", "J");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        g_fid_meminfo_advertised = nullptr;
+    }
+
+    g_tx_get_memory_info = tx_code;
+    return true;
+}
+
+bool init_pm_feature_route(JNIEnv *env) {
+    if (!g_mid_parcel_enforce_iface || !g_mid_parcel_read_str) return false;
+    jint tx_code = resolve_stub_tx_code(env, "android/content/pm/IPackageManager$Stub", "TRANSACTION_hasSystemFeature");
+    if (tx_code <= 0) return false;
+
+    if (!g_jstr_ipm_desc) {
+        jstring local_s = env->NewStringUTF("android.content.pm.IPackageManager");
+        if (env->ExceptionCheck() || !local_s) {
+            env->ExceptionClear();
+            return false;
+        }
+        g_jstr_ipm_desc = static_cast<jstring>(env->NewGlobalRef(local_s));
+        env->DeleteLocalRef(local_s);
+        if (!g_jstr_ipm_desc) return false;
+    }
+
+    g_tx_has_system_feature = tx_code;
+    return true;
+}
+
+} // namespace
+
+bool needs_am_mem_binder_route() noexcept {
+    return g_cfg.vfs.enable_mem && g_cfg.vfs.ram_gb > 0;
+}
+
+bool needs_pm_feature_binder_route() noexcept {
+    bool want_hdr = (g_cfg.build.enabled || g_cfg.gl.enabled) && g_cfg.gl.enable_hdr_spoof;
+    bool want_gpu_full = g_cfg.gl.enabled &&
+                         g_cfg.gl.gpu_mode == GpuSpoofMode::FULL &&
+                         (g_cfg.gl.has_any_gles() || g_cfg.gl.has_any_vulkan());
+    return want_hdr || want_gpu_full;
+}
+
+bool needs_binder_tx_router() noexcept {
+    return needs_am_mem_binder_route() || needs_pm_feature_binder_route();
+}
+
+bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
+    if (!api || !env || !needs_binder_tx_router()) return false;
+    if (g_binder_router_hooked.load(std::memory_order_acquire)) return true;
+
+    if (!init_binder_common_refs(env)) return false;
+
+    bool am_ready = needs_am_mem_binder_route() && init_am_meminfo_route(env);
+    bool pm_ready = needs_pm_feature_binder_route() && init_pm_feature_route(env);
+    if (!am_ready && !pm_ready) return false;
+
+    JNINativeMethod method = {
+        "transactNative",
+        "(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z",
+        reinterpret_cast<void *>(&hook_BinderProxy_transactNative),
+    };
+    api->hookJniNativeMethods(env, "android/os/BinderProxy", &method, 1);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+
+    if (method.fnPtr != nullptr &&
+        method.fnPtr != reinterpret_cast<void *>(&hook_BinderProxy_transactNative)) {
+        orig_BinderProxy_transactNative = reinterpret_cast<PFN_BinderProxy_transactNative>(method.fnPtr);
+        g_binder_router_hooked.store(true, std::memory_order_release);
+        if (am_ready) g_binder_mem_hooked.store(true, std::memory_order_release);
+        if (pm_ready) g_binder_pm_hooked.store(true, std::memory_order_release);
+
+        emit_probe("BINDER_ROUTER", "BinderProxy.transactNative",
+                   "am_mem=" + std::string(am_ready ? "1" : "0") +
+                       "(tx=" + std::to_string(g_tx_get_memory_info) + ")" +
+                       " pm_feat=" + std::string(pm_ready ? "1" : "0") +
+                       "(tx=" + std::to_string(g_tx_has_system_feature) + ")");
+        return true;
+    }
+    return false;
+}
+
+} // namespace mirage

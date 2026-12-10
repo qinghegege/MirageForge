@@ -80,14 +80,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
-
-      - name: Fetch Official zygisk.hpp
-        run: |
-          rm -f zygisk/src/main/cpp/zygisk.hpp
-          mkdir -p zygisk/src/main/cpp/include
-          curl -sSL https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp \
-            -o zygisk/src/main/cpp/include/zygisk.hpp
-
+          
       - name: Compile C++ Zygisk Engine & Rust mirageforge_cli
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
