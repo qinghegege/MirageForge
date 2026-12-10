@@ -29,6 +29,7 @@ jint g_tx_has_system_feature = -1;
 jint g_tx_get_imei_for_slot  = -1;
 jint g_tx_get_device_id      = -1;
 jint g_tx_get_serial_for_pkg = -1;
+jint g_tx_content_provider_call = -1;
 
 // 通用 Parcel / BinderProxy JNI 引用
 jclass    g_cls_parcel               = nullptr;
@@ -41,11 +42,16 @@ jmethodID g_mid_parcel_enforce_iface = nullptr;
 jmethodID g_mid_parcel_write_no_ex   = nullptr;
 jmethodID g_mid_parcel_write_int     = nullptr;
 jmethodID g_mid_parcel_write_str     = nullptr;
+jmethodID g_mid_parcel_read_bundle   = nullptr;
+jmethodID g_mid_parcel_write_bundle  = nullptr;
+jmethodID g_mid_bundle_get_str       = nullptr;
+jmethodID g_mid_bundle_put_str       = nullptr;
 
 jclass    g_cls_binder_proxy = nullptr;
 jmethodID g_mid_bp_get_desc  = nullptr;
 jstring   g_jstr_ipm_desc    = nullptr;
 jstring   g_jstr_iphone_sub_info = nullptr;
+jstring   g_jstr_icontent_provider = nullptr;
 
 // Route 1: IActivityManager.getMemoryInfo 专用引用
 jclass    g_cls_memory_info        = nullptr;
@@ -336,6 +342,12 @@ void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *va
     }
 }
 
+// 前置声明：以下 handler 定义在文件后部，hook 入口需要先看到声明
+void handle_settings_call_reply(JNIEnv *env, jobject replyObj);
+void handle_telephony_string_reply(JNIEnv *env, jobject replyObj, const char *val_key);
+void handle_am_get_memory_info_reply(JNIEnv *env, jobject replyObj);
+void handle_pm_has_system_feature_reply(JNIEnv *env, jobject dataObj, jobject replyObj);
+
 jboolean hook_BinderProxy_transactNative(
     JNIEnv *env, jobject thiz, jint code, jobject dataObj, jobject replyObj, jint flags) {
     if (!orig_BinderProxy_transactNative) return JNI_FALSE;
@@ -352,13 +364,19 @@ jboolean hook_BinderProxy_transactNative(
                            (g_tx_get_device_id > 0 && code == g_tx_get_device_id)));
     const bool hit_serial = (needs_serial_ident_route() &&
                              g_tx_get_serial_for_pkg > 0 && code == g_tx_get_serial_for_pkg);
-    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_serial, 1)) {
+    const bool hit_aid = (needs_android_id_route() &&
+                          g_tx_content_provider_call > 0 && code == g_tx_content_provider_call);
+    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_serial && !hit_aid, 1)) {
         return ok;
     }
 
     ScopedHookGuard guard;
     if (!guard || env->ExceptionCheck()) return ok;
 
+    if (hit_aid && binder_proxy_has_desc(env, thiz, "android.content.IContentProvider")) {
+        handle_settings_call_reply(env, replyObj);
+        return ok;
+    }
     if ((hit_tel || hit_serial) &&
         binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
         handle_telephony_string_reply(env, replyObj, hit_serial ? "SERIAL" : "IMEI");
@@ -423,6 +441,16 @@ bool init_binder_common_refs(JNIEnv *env) {
     g_mid_parcel_write_no_ex   = env->GetMethodID(g_cls_parcel, "writeNoException", "()V");
     g_mid_parcel_write_int     = env->GetMethodID(g_cls_parcel, "writeInt", "(I)V");
     g_mid_parcel_write_str     = env->GetMethodID(g_cls_parcel, "writeString", "(Ljava/lang/String;)V");
+
+    jclass bundle_local = env->FindClass("android/os/Bundle");
+    if (!env->ExceptionCheck() && bundle_local) {
+        g_mid_parcel_read_bundle  = env->GetMethodID(g_cls_parcel, "readBundle", "(Ljava/lang/ClassLoader;)Landroid/os/Bundle;");
+        g_mid_parcel_write_bundle = env->GetMethodID(g_cls_parcel, "writeBundle", "(Landroid/os/Bundle;)V");
+        g_mid_bundle_get_str      = env->GetMethodID(bundle_local, "getString", "(Ljava/lang/String;)Ljava/lang/String;");
+        g_mid_bundle_put_str      = env->GetMethodID(bundle_local, "putString", "(Ljava/lang/String;Ljava/lang/String;)V");
+        env->DeleteLocalRef(bundle_local);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
     g_mid_bp_get_desc          = env->GetMethodID(g_cls_binder_proxy, "getInterfaceDescriptor", "()Ljava/lang/String;");
 
     if (env->ExceptionCheck() ||
@@ -492,6 +520,89 @@ bool init_pm_feature_route(JNIEnv *env) {
     return true;
 }
 
+bool needs_android_id_route() noexcept {
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    return it->second.find("android_id") != std::string::npos;
+}
+
+bool is_hex16(const char *s) noexcept {
+    if (!s) return false;
+    size_t n = 0;
+    for (; s[n]; ++n) {
+        if (n >= 16) return false;
+        char c = s[n];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return n == 16;
+}
+
+// Settings.Secure.getString 走 NameValueCache -> ContentProvider.call("GET_secure")
+// reply 是一个 Bundle，android_id 就在其中的 "value" 键。
+// 只在结构完全符合预期（Bundle 内 value 是 16 位 hex）时才改写，否则原样放回，绝不破坏 Parcel。
+void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
+    if (!replyObj || !g_mid_parcel_read_bundle || !g_mid_parcel_write_bundle ||
+        !g_mid_bundle_get_str || !g_mid_bundle_put_str) {
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find("ANDROID_ID");
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 16) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    auto restore = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+
+    auto bundle = env->CallObjectMethod(replyObj, g_mid_parcel_read_bundle, nullptr);
+    if (env->ExceptionCheck() || !bundle) { restore(); return; }
+
+    jstring key = env->NewStringUTF("value");
+    auto cur = static_cast<jstring>(env->CallObjectMethod(bundle, g_mid_bundle_get_str, key));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear(); env->DeleteLocalRef(key); restore(); return;
+    }
+    if (!cur) {
+        env->DeleteLocalRef(key); restore(); return;
+    }
+    const char *cstr = env->GetStringUTFChars(cur, nullptr);
+    bool match = is_hex16(cstr);
+    if (cstr) env->ReleaseStringUTFChars(cur, cstr);
+    env->DeleteLocalRef(cur);
+    if (!match) {
+        env->DeleteLocalRef(key); restore(); return;
+    }
+
+    jstring fake = env->NewStringUTF(it->second.c_str());
+    env->CallVoidMethod(bundle, g_mid_bundle_put_str, key, fake);
+    if (fake) env->DeleteLocalRef(fake);
+    env->DeleteLocalRef(key); cur = nullptr;
+
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear(); restore(); return;
+    }
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_bundle, bundle);
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->DeleteLocalRef(bundle);
+
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_ANDROID_ID", "Settings.Secure", it->second);
+    }
+}
+
 // 标识符层：IPhoneSubInfo 的 IMEI / MEID 事务码（部分 ROM 只有其一）
 bool init_telephony_ident_route(JNIEnv *env) {
     if (!g_mid_parcel_write_str || !g_mid_parcel_read_str) return false;
@@ -518,6 +629,21 @@ bool init_telephony_ident_route(JNIEnv *env) {
     g_tx_get_imei_for_slot = tx_slot;
     g_tx_get_device_id = tx_legacy;
     g_tx_get_serial_for_pkg = tx_serial;
+    return true;
+}
+
+bool init_content_provider_route(JNIEnv *env) {
+    if (!g_mid_parcel_read_bundle || !g_mid_parcel_write_bundle) return false;
+    jint tx = resolve_stub_tx_code(env, "android/content/IContentProvider$Stub", "TRANSACTION_call");
+    if (tx <= 0) return false;
+    if (!g_jstr_icontent_provider) {
+        jstring ls = env->NewStringUTF("android.content.IContentProvider");
+        if (env->ExceptionCheck() || !ls) { env->ExceptionClear(); return false; }
+        g_jstr_icontent_provider = static_cast<jstring>(env->NewGlobalRef(ls));
+        env->DeleteLocalRef(ls);
+        if (!g_jstr_icontent_provider) return false;
+    }
+    g_tx_content_provider_call = tx;
     return true;
 }
 
@@ -553,7 +679,8 @@ bool needs_serial_ident_route() noexcept {
 
 bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
-           needs_telephony_ident_route() || needs_serial_ident_route();
+           needs_telephony_ident_route() || needs_serial_ident_route() ||
+           needs_android_id_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -566,7 +693,8 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     bool pm_ready = needs_pm_feature_binder_route() && init_pm_feature_route(env);
     bool tel_ready = (needs_telephony_ident_route() || needs_serial_ident_route()) &&
                      init_telephony_ident_route(env);
-    if (!am_ready && !pm_ready && !tel_ready) return false;
+    bool aid_ready = needs_android_id_route() && init_content_provider_route(env);
+    if (!am_ready && !pm_ready && !tel_ready && !aid_ready) return false;
 
     JNINativeMethod method = {
         "transactNative",
