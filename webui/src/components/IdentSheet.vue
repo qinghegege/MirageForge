@@ -22,13 +22,13 @@
         </div>
         <div v-for="it in mountItems" :key="it.key" style="margin-bottom: 12px">
           <div style="display: flex; align-items: center; gap: 10px">
-            <span style="flex: 1; font-size: 13px; font-weight: 600">{{ it.label }}</span>
-            <span style="font-size: 10px; opacity: 0.5">{{ it.hint }}</span>
+            <span class="ident-row-label">{{ it.label }}</span>
+            <span class="ident-row-hint">{{ it.hint }}</span>
             <button class="ident-sw" :class="{ on: on[it.key] }" @click="toggle(it.key)">
               <span class="ident-sw-knob"></span>
             </button>
           </div>
-          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px">
+          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
             <input v-model="vals[it.key]" class="liquid-input ident-input" placeholder="留空 = 按种子派生" />
             <button class="btn-ovr-clear tactile-press" @click="roll(it)">↻</button>
           </div>
@@ -42,13 +42,13 @@
         </div>
         <div v-for="it in hookItems" :key="it.key" style="margin-bottom: 12px">
           <div style="display: flex; align-items: center; gap: 10px">
-            <span style="flex: 1; font-size: 13px; font-weight: 600">{{ it.label }}</span>
-            <span style="font-size: 10px; opacity: 0.5">{{ it.hint }}</span>
+            <span class="ident-row-label">{{ it.label }}</span>
+            <span class="ident-row-hint">{{ it.hint }}</span>
             <button class="ident-sw" :class="{ on: on[it.key] }" @click="toggle(it.key)">
               <span class="ident-sw-knob"></span>
             </button>
           </div>
-          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px">
+          <div v-if="on[it.key]" style="display: flex; gap: 8px; margin-top: 6px; align-items: center">
             <input v-model="vals[it.key]" class="liquid-input ident-input" placeholder="留空 = 按种子派生" />
             <button class="btn-ovr-clear tactile-press" @click="roll(it)">↻</button>
           </div>
@@ -106,8 +106,84 @@ function save() {
 </script>
 
 <style scoped>
+/* 与主编辑页弹层保持同一套视觉（scoped 样式不跨组件继承，必须自带） */
+.mode-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  background: rgba(6, 9, 19, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 14px calc(var(--inset-bottom, 16px) + 16px);
+}
+.mode-sheet {
+  width: 100%;
+  max-width: 460px;
+  max-height: 82vh;
+  padding: 16px;
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  overflow: hidden;
+}
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sheet-head h3 {
+  font-size: 15px;
+  font-weight: 800;
+}
+.sheet-head p {
+  font-size: 11px;
+  color: var(--text-secondary, #8a8f98);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.sheet-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--subcard-bg, rgba(128, 128, 128, 0.14));
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
+  color: var(--text-secondary, #8a8f98);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ovr-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.btn-ovr-clear {
+  padding: 8px 13px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--subcard-bg, rgba(128, 128, 128, 0.14));
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
+  color: var(--text-secondary, #8a8f98);
+}
+.btn-ovr-save {
+  padding: 8px 15px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent-primary, #4f8cff), var(--accent-secondary, #7a5cff));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
 .ident-sw {
   position: relative;
+  flex-shrink: 0;
   width: 42px;
   height: 24px;
   border-radius: 12px;
@@ -133,7 +209,32 @@ function save() {
 }
 .ident-input {
   flex: 1;
-  font-family: monospace;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 11px;
+  font-family: ui-monospace, monospace;
   font-size: 12px;
+  background: var(--subcard-bg, rgba(128, 128, 128, 0.14));
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
+  color: inherit;
+  outline: none;
+}
+.ident-row-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ident-row-hint {
+  flex-shrink: 0;
+  font-size: 10px;
+  opacity: 0.5;
+  max-width: 42%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>
