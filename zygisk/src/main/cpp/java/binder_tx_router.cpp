@@ -359,14 +359,11 @@ jboolean hook_BinderProxy_transactNative(
 
     const bool hit_am = (g_tx_get_memory_info > 0 && code == g_tx_get_memory_info && needs_am_mem_binder_route());
     const bool hit_pm = (g_tx_has_system_feature > 0 && code == g_tx_has_system_feature && needs_pm_feature_binder_route());
-    const bool hit_tel = (needs_telephony_ident_route() &&
-                          ((g_tx_get_imei_for_slot > 0 && code == g_tx_get_imei_for_slot) ||
-                           (g_tx_get_device_id > 0 && code == g_tx_get_device_id)));
-    const bool hit_serial = (needs_serial_ident_route() &&
-                             g_tx_get_serial_for_pkg > 0 && code == g_tx_get_serial_for_pkg);
-    const bool hit_aid = (needs_android_id_route() &&
-                          g_tx_content_provider_call > 0 && code == g_tx_content_provider_call);
-    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_serial && !hit_aid, 1)) {
+    // 事务码不可靠（@hide 类解析不到 TRANSACTION_* 常量），统一按接口描述符 + 回包结构判定，
+    // 结构不符时 handler 会原样回滚，不会破坏 Parcel。
+    const bool hit_tel = needs_telephony_ident_route() || needs_serial_ident_route();
+    const bool hit_aid = needs_android_id_route();
+    if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid, 1)) {
         return ok;
     }
 
@@ -377,9 +374,8 @@ jboolean hook_BinderProxy_transactNative(
         handle_settings_call_reply(env, replyObj);
         return ok;
     }
-    if ((hit_tel || hit_serial) &&
-        binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
-        handle_telephony_string_reply(env, replyObj, hit_serial ? "SERIAL" : "IMEI");
+    if (hit_tel && binder_proxy_has_desc(env, thiz, "com.android.internal.telephony.IPhoneSubInfo")) {
+        handle_telephony_string_reply(env, replyObj, "IMEI");
         return ok;
     }
     if (hit_am && binder_proxy_has_desc(env, thiz, "android.app.IActivityManager")) {
@@ -599,15 +595,8 @@ void handle_settings_call_reply(JNIEnv *env, jobject replyObj) {
 // 标识符层：IPhoneSubInfo 的 IMEI / MEID 事务码（部分 ROM 只有其一）
 bool init_telephony_ident_route(JNIEnv *env) {
     if (!g_mid_parcel_write_str || !g_mid_parcel_read_str) return false;
-
-    jint tx_slot = resolve_stub_tx_code(env, "com/android/internal/telephony/IPhoneSubInfo$Stub",
-                                        "TRANSACTION_getImeiForSlot");
-    jint tx_legacy = resolve_stub_tx_code(env, "com/android/internal/telephony/IPhoneSubInfo$Stub",
-                                          "TRANSACTION_getDeviceId");
-    jint tx_serial = resolve_stub_tx_code(env, "com/android/internal/telephony/IPhoneSubInfo$Stub",
-                                          "TRANSACTION_getSerialForPackage");
-    if (tx_slot <= 0 && tx_legacy <= 0 && tx_serial <= 0) return false;
-
+    // 说明：IPhoneSubInfo / IContentProvider 都是 @hide 类，FindClass 在 App ClassLoader
+    // 下通常拿不到，所以不解析 TRANSACTION_* 常量，改为按 Binder 描述符匹配事务。
     if (!g_jstr_iphone_sub_info) {
         jstring local_s = env->NewStringUTF("com.android.internal.telephony.IPhoneSubInfo");
         if (env->ExceptionCheck() || !local_s) {
@@ -618,17 +607,11 @@ bool init_telephony_ident_route(JNIEnv *env) {
         env->DeleteLocalRef(local_s);
         if (!g_jstr_iphone_sub_info) return false;
     }
-
-    g_tx_get_imei_for_slot = tx_slot;
-    g_tx_get_device_id = tx_legacy;
-    g_tx_get_serial_for_pkg = tx_serial;
     return true;
 }
 
 bool init_content_provider_route(JNIEnv *env) {
     if (!g_mid_parcel_read_bundle || !g_mid_parcel_write_bundle) return false;
-    jint tx = resolve_stub_tx_code(env, "android/content/IContentProvider$Stub", "TRANSACTION_call");
-    if (tx <= 0) return false;
     if (!g_jstr_icontent_provider) {
         jstring ls = env->NewStringUTF("android.content.IContentProvider");
         if (env->ExceptionCheck() || !ls) { env->ExceptionClear(); return false; }
@@ -636,7 +619,6 @@ bool init_content_provider_route(JNIEnv *env) {
         env->DeleteLocalRef(ls);
         if (!g_jstr_icontent_provider) return false;
     }
-    g_tx_content_provider_call = tx;
     return true;
 }
 
