@@ -984,6 +984,7 @@ function buildRouteSetCliCmd(pkg: string, rawRoute: AppRoute, restart: boolean):
     `--mem ${nr.mem ? 1 : 0}`,
     `--vfs-nodes ${nr.vfsNodes ? 1 : 0}`,
     `--probe ${nr.probe ? 1 : 0}`,
+    `--ident ${nr.ident ? 1 : 0}`,
     `--sdk ${nr.sdkSpoof ? 1 : 0}`,
     `--fps ${nr.refreshRate}`,
     `--mount-ns ${nr.mountNs ? 1 : 0}`,
