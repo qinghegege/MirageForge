@@ -112,21 +112,39 @@ function randImei(): string {
   return body + ((10 - (sum % 10)) % 10);
 }
 
-const IDENT_ITEMS: { key: string; label: string; hint: string; gen: () => string }[] = [
-  { key: 'ANDROID_ID', label: 'Android ID', hint: '16 位 hex', gen: () => randHex(16) },
-  { key: 'SERIAL', label: '设备序列号', hint: '字母前缀 + 8 位', gen: () => 'SM' + randHex(8).toUpperCase() },
-  { key: 'GAID', label: '广告 ID (GAID)', hint: 'UUID', gen: randUuid },
-  { key: 'APPSET_ID', label: 'App Set ID', hint: 'UUID', gen: randUuid },
-  { key: 'GSF_ID', label: 'GSF ID', hint: '19 位数字', gen: () => randDigits(19) },
-  { key: 'OAID', label: 'OAID', hint: 'UUID', gen: randUuid },
-  { key: 'BOOT_ID', label: 'Boot ID', hint: 'UUID', gen: randUuid },
-  { key: 'IMEI', label: 'IMEI', hint: '15 位 + 校验位', gen: randImei },
-  { key: 'MEID', label: 'MEID', hint: '14 位 hex', gen: () => randHex(14).toUpperCase() },
-  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: 'xx:xx:xx:xx:xx:xx', gen: randMac },
-  { key: 'MAC_BT', label: '蓝牙 MAC', hint: 'xx:xx:xx:xx:xx:xx', gen: randMac },
-  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: '64 位 hex', gen: () => randHex(64) },
-  { key: 'RANDID', label: '随机设备 ID', hint: '16 位 hex', gen: () => randHex(16) },
+type IdentKind = 'mount' | 'hook';
+const IDENT_ITEMS: { key: string; label: string; hint: string; kind: IdentKind; gen: () => string }[] = [
+  // --- 零脏页类：走私有 MountNS（属性区副本 / 伪文件），不挂 PLT、可零驻留 ---
+  { key: 'SERIAL', label: '设备序列号', hint: '属性 ro.serialno', kind: 'mount', gen: () => 'SM' + randHex(8).toUpperCase() },
+  { key: 'MAC_WLAN0', label: 'Wi-Fi MAC', hint: '属性 + sysfs', kind: 'mount', gen: randMac },
+  { key: 'MAC_BT', label: '蓝牙 MAC', hint: '属性 ro.boot.btmacaddr', kind: 'mount', gen: randMac },
+  { key: 'BOOT_ID', label: 'Boot ID', hint: '/proc/sys/…/boot_id', kind: 'mount', gen: randUuid },
+  // --- Hook 类：值由系统服务返回，必须进程内拦截 ---
+  { key: 'ANDROID_ID', label: 'Android ID', hint: 'Settings.Secure', kind: 'hook', gen: () => randHex(16) },
+  { key: 'GAID', label: '广告 ID (GAID)', hint: 'AdvertisingIdClient', kind: 'hook', gen: randUuid },
+  { key: 'APPSET_ID', label: 'App Set ID', hint: 'AppSetIdClient', kind: 'hook', gen: randUuid },
+  { key: 'GSF_ID', label: 'GSF ID', hint: 'Gservices', kind: 'hook', gen: () => randDigits(19) },
+  { key: 'OAID', label: 'OAID', hint: '厂商 MSA 服务', kind: 'hook', gen: randUuid },
+  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', gen: () => randHex(64) },
+  { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', gen: randImei },
+  { key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', gen: () => randHex(14).toUpperCase() },
+  { key: 'RANDID', label: '随机设备 ID', hint: 'SDK 自取', kind: 'hook', gen: () => randHex(16) },
 ];
+
+const IDENT_GROUPS = computed(() => [
+  {
+    kind: 'mount' as IdentKind,
+    title: '零脏页 · 挂载层',
+    note: '私有命名空间内覆写，不常驻 so、可零驻留',
+    items: IDENT_ITEMS.filter((i) => i.kind === 'mount'),
+  },
+  {
+    kind: 'hook' as IdentKind,
+    title: '进程内 Hook',
+    note: '值由系统服务返回，需 Hook 引擎（当前版本仅存值，尚未拦截）',
+    items: IDENT_ITEMS.filter((i) => i.kind === 'hook'),
+  },
+]);
 
 function syncIdentDrafts() {
   const r = currentRoute.value;
@@ -1211,7 +1229,18 @@ function formatRuntimeTime(ts: number): string {
               </div>
 
               <div style="max-height: 54vh; overflow-y: auto; padding-right: 2px">
-                <div v-for="it in IDENT_ITEMS" :key="it.key" style="margin-bottom: 12px">
+                <div v-for="grp in IDENT_GROUPS" :key="grp.kind" style="margin-bottom: 14px">
+                  <div style="display: flex; align-items: baseline; gap: 8px; margin: 4px 0 8px">
+                    <span
+                      :style="{
+                        fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '8px',
+                        background: grp.kind === 'mount' ? 'rgba(80,200,140,.18)' : 'rgba(255,170,60,.18)',
+                        color: grp.kind === 'mount' ? '#2e9e6b' : '#c47c12',
+                      }"
+                    >{{ grp.title }}</span>
+                    <span style="font-size: 10px; opacity: 0.55; flex: 1">{{ grp.note }}</span>
+                  </div>
+                <div v-for="it in grp.items" :key="it.key" style="margin-bottom: 12px">
                   <div style="display: flex; align-items: center; gap: 10px">
                     <span style="flex: 1; font-size: 13px; font-weight: 600">{{ it.label }}</span>
                     <span style="font-size: 10px; opacity: 0.5">{{ it.hint }}</span>
@@ -1242,6 +1271,7 @@ function formatRuntimeTime(ts: number): string {
                     />
                     <button class="btn-ovr-clear tactile-press" @click="identRoll(it)">↻</button>
                   </div>
+                </div>
                 </div>
               </div>
 
