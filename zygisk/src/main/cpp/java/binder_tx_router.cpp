@@ -468,7 +468,9 @@ void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key)
     if (c) env->ReleaseStringUTFChars(cur, c);
     env->DeleteLocalRef(cur);
 
-    if (!is_mac_like(orig)) {
+    // 无权限时 getAddress() 返回空串，这种也要给出伪装值；
+    // 非空且不是 MAC 形态（例如蓝牙设备名）一律原样放回。
+    if (!orig.empty() && !is_mac_like(orig)) {
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
             emit_probe("BT_SKIP", val_key, "shape=" + orig);
         }
