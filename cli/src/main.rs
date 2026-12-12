@@ -496,6 +496,9 @@ fn main() {
             }
         }
         "state" => {
+            // 先与磁盘对齐：daemon 常驻时内存状态可能是旧的，
+            // 诊断包依赖这条输出，陈旧数据会让人误判"改过没生效"。
+            store.load_all();
             println!("{}", store.export_full_json());
         }
         "sync" => {
