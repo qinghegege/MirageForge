@@ -117,7 +117,44 @@ void *delayed_install(void *raw) {
         jclass cls = env->FindClass("android/media/MediaDrm");
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            continue;
+            cls = nullptr;
+        }
+        if (!cls) {
+            // 后台线程的 FindClass 走的是 bootstrap classloader，
+            // 系统类有时解析不到；退回用应用自己的 ClassLoader 再试一次。
+            jclass at = env->FindClass("android/app/ActivityThread");
+            if (!env->ExceptionCheck() && at) {
+                jmethodID cur = env->GetStaticMethodID(
+                    at, "currentApplication", "()Landroid/app/Application;");
+                jobject app = cur ? env->CallStaticObjectMethod(at, cur) : nullptr;
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                if (app) {
+                    jclass ctx = env->FindClass("android/content/Context");
+                    jmethodID gcl = ctx ? env->GetMethodID(
+                        ctx, "getClassLoader", "()Ljava/lang/ClassLoader;") : nullptr;
+                    jobject cl = gcl ? env->CallObjectMethod(app, gcl) : nullptr;
+                    if (env->ExceptionCheck()) env->ExceptionClear();
+                    if (cl) {
+                        jclass clc = env->FindClass("java/lang/ClassLoader");
+                        jmethodID load = clc ? env->GetMethodID(
+                            clc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+                        jstring nm = env->NewStringUTF("android.media.MediaDrm");
+                        if (load && nm) {
+                            cls = static_cast<jclass>(env->CallObjectMethod(cl, load, nm));
+                            if (env->ExceptionCheck()) { env->ExceptionClear(); cls = nullptr; }
+                        }
+                        if (nm) env->DeleteLocalRef(nm);
+                        env->DeleteLocalRef(cl);
+                    }
+                    env->DeleteLocalRef(app);
+                }
+                env->DeleteLocalRef(at);
+            } else if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+        }
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_FIND", "MediaDrm", cls ? "ok" : "fail");
         }
         if (!cls) continue;
 
@@ -131,6 +168,12 @@ void *delayed_install(void *raw) {
             env->ExceptionClear();
             env->DeleteLocalRef(cls);
             continue;
+        }
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_REG", "native_getPropertyByteArray",
+                       m.fnPtr ? (m.fnPtr == reinterpret_cast<void *>(&hook_get_property_byte_array)
+                                      ? "same_ptr" : "ok")
+                               : "null_ptr");
         }
         if (m.fnPtr != nullptr && m.fnPtr != reinterpret_cast<void *>(&hook_get_property_byte_array)) {
             orig_get_property_byte_array = reinterpret_cast<TGetByteArray>(m.fnPtr);
