@@ -1331,13 +1331,10 @@ bool init_content_provider_route(JNIEnv *env) {
 } // namespace
 
 bool needs_mediadrm_binder_route() noexcept {
-    if (g_cfg.ident.prop_only) return false;
-    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
-    auto it = g_cfg.ident.val_map.find("ENABLED");
-    if (it == g_cfg.ident.val_map.end()) return false;
-    if (it->second.find("drm_id") == std::string::npos) return false;
-    auto v = g_cfg.ident.val_map.find("DRM_ID");
-    return v != g_cfg.ident.val_map.end() && v->second.size() == 64;
+    // 该机型实测：MediaDrm 既不走 Java Binder（BINDER_DESC 里没有 IMediaDrm），
+    // 也没有对应的 native 方法可注册，两条路都够不着。要支持只能做 native 层
+    // hook（libmediadrm），属于另一块工程。这里一律关闭，避免误导。
+    return false;
 }
 
 bool needs_drm_route() noexcept {

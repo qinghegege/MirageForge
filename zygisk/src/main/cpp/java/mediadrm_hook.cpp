@@ -318,6 +318,9 @@ void *delayed_install(void *raw) {
 } // namespace
 
 bool needs_mediadrm_hook() noexcept {
+    // 同上：本机型无可用的 hook 点，保持关闭。Android 17+ 若把 getter 改成
+    // native，可在此恢复判断后由延迟线程安装。
+    return false;
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
     auto it = g_cfg.ident.val_map.find("ENABLED");
     if (it == g_cfg.ident.val_map.end()) return false;

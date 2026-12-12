@@ -129,9 +129,11 @@ export const IDENT_ITEMS: IdentItem[] = [
   },
   // MediaDrm 的取值走 native Binder，Java 层钩子看不到，
   // 但 JNI 方法 native_getStringProperty 本身在 java 侧可钩，直接在 JNI 层换值。
-  // deviceUniqueId 走 MediaDrm.getPropertyByteArray（32 字节原始数据），
-  // 由延迟线程安装的 JNI 钩子替换；应用启动后约 1~3 秒生效。
-  { key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'getPropertyByteArray', kind: 'hook', ready: true, gen: () => randHex(64) },
+  {
+    key: 'DRM_ID', label: 'DRM ID (Widevine)', hint: 'MediaDrm', kind: 'hook', ready: false,
+    note: '已确认该机型 MediaDrm 不走 Java Binder、也无相应 native 方法，需 native 层 hook；建议配合 DoppId',
+    gen: () => randHex(64),
+  },
   { key: 'IMEI', label: 'IMEI', hint: 'TelephonyManager', kind: 'hook', ready: true, gen: genImei },
   {
     key: 'MEID', label: 'MEID', hint: 'TelephonyManager', kind: 'hook', ready: false,
