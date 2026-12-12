@@ -3,8 +3,11 @@
 
 #include "java/mediadrm_hook.hpp"
 
+#include <pthread.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <atomic>
+#include <cstring>
 #include <string>
 
 #include "core/config.hpp"
@@ -13,59 +16,136 @@
 namespace mirage {
 namespace {
 
+JavaVM *g_vm = nullptr;
+std::atomic<bool> g_drm_requested{false};
 std::atomic<bool> g_drm_hooked{false};
 
-using TGetString = jstring (*)(JNIEnv *, jobject, jlong, jstring);
-TGetString orig_get_string_property = nullptr;
+using TGetByteArray = jbyteArray (*)(JNIEnv *, jobject, jlong, jstring);
+TGetByteArray orig_get_property_byte_array = nullptr;
 
-bool is_hex64_str(const std::string &v) noexcept {
-    if (v.size() != 64) return false;
-    for (char c : v) {
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-            return false;
+bool hex_to_bytes(const std::string &hex, uint8_t *out, size_t out_len) {
+    if (hex.size() != out_len * 2) return false;
+    for (size_t i = 0; i < out_len; ++i) {
+        int hi = 0, lo = 0;
+        for (int k = 0; k < 2; ++k) {
+            char c = hex[i * 2 + k];
+            int v;
+            if (c >= '0' && c <= '9') v = c - '0';
+            else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+            else return false;
+            if (k == 0) hi = v; else lo = v;
         }
+        out[i] = static_cast<uint8_t>((hi << 4) | lo);
     }
     return true;
 }
 
-// Widevine 的 deviceUniqueId 是 64 位十六进制。
-// 同一接口还会取 vendor / version / securityLevel 等字符串，
-// 只有严格 64 hex 的值才替换，其余原样返回。
-jstring hook_get_string_property(JNIEnv *env, jobject thiz, jlong ctx, jstring name) {
-    if (!orig_get_string_property) return nullptr;
-    jstring out = orig_get_string_property(env, thiz, ctx, name);
-    if (!out) return out;
-    if (env->ExceptionCheck()) return out;
+// Widevine 的 deviceUniqueId 通过 getPropertyByteArray 取，值是 32 字节。
+// 只替换这一个属性：先看属性名，再看长度，两道都对上才动手。
+jbyteArray hook_get_property_byte_array(JNIEnv *env, jobject thiz, jlong ctx, jstring name) {
+    if (!orig_get_property_byte_array) return nullptr;
+    jbyteArray out = orig_get_property_byte_array(env, thiz, ctx, name);
+    if (!out || env->ExceptionCheck()) return out;
 
     auto it = g_cfg.ident.val_map.find("DRM_ID");
     if (it == g_cfg.ident.val_map.end() || it->second.size() != 64) return out;
 
-    const char *c = env->GetStringUTFChars(out, nullptr);
-    if (!c) return out;
-    std::string current(c);
-    env->ReleaseStringUTFChars(out, c);
+    const char *prop = env->GetStringUTFChars(name, nullptr);
+    bool is_target = prop && std::strcmp(prop, "deviceUniqueId") == 0;
+    if (prop) env->ReleaseStringUTFChars(name, prop);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return out;
     }
-    if (!is_hex64_str(current)) {
+    if (!is_target) {
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("DRM_SKIP", "getStringProperty", "len=" + std::to_string(current.size()));
+            emit_probe("DRM_SKIP", "property", "not_deviceUniqueId");
         }
         return out;
     }
 
-    jstring fake = env->NewStringUTF(it->second.c_str());
-    if (env->ExceptionCheck() || !fake) {
-        env->ExceptionClear();
-        if (fake) env->DeleteLocalRef(fake);
+    jsize len = env->GetArrayLength(out);
+    if (len != 32) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_SKIP", "length", std::to_string(len));
+        }
         return out;
     }
-    env->DeleteLocalRef(out);
-    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-        emit_probe("IDENT_DRM_ID", "MediaDrm.getStringProperty", it->second);
+
+    uint8_t fake[32];
+    if (!hex_to_bytes(it->second, fake, sizeof(fake))) return out;
+
+    jbyteArray repl = env->NewByteArray(32);
+    if (env->ExceptionCheck() || !repl) {
+        env->ExceptionClear();
+        if (repl) env->DeleteLocalRef(repl);
+        return out;
     }
-    return fake;
+    env->SetByteArrayRegion(repl, 0, 32, reinterpret_cast<const jbyte *>(fake));
+    env->DeleteLocalRef(out);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(repl);
+        return nullptr;
+    }
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_DRM_ID", "MediaDrm.getPropertyByteArray", it->second);
+    }
+    return repl;
+}
+
+struct DelayedArg {
+    zygisk::Api *api;
+};
+
+void *delayed_install(void *raw) {
+    auto *arg = static_cast<DelayedArg *>(raw);
+    zygisk::Api *api = arg->api;
+    delete arg;
+
+    // 等应用把 Application.onCreate 走完再碰 MediaDrm，
+    // 否则会触发 DRM 服务初始化，把应用打崩。
+    for (int attempt = 0; attempt < 6 && !g_drm_hooked.load(std::memory_order_acquire); ++attempt) {
+        usleep(500 * 1000);
+
+        if (!g_vm) continue;
+        JNIEnv *env = nullptr;
+        bool attached = (g_vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env);
+        if (!env) continue;
+
+        jclass cls = env->FindClass("android/media/MediaDrm");
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            continue;
+        }
+        if (!cls) continue;
+
+        JNINativeMethod m = {
+            "native_getPropertyByteArray",
+            "(JLjava/lang/String;)[B",
+            reinterpret_cast<void *>(&hook_get_property_byte_array),
+        };
+        api->hookJniNativeMethods(env, "android/media/MediaDrm", &m, 1);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            env->DeleteLocalRef(cls);
+            continue;
+        }
+        if (m.fnPtr != nullptr && m.fnPtr != reinterpret_cast<void *>(&hook_get_property_byte_array)) {
+            orig_get_property_byte_array = reinterpret_cast<TGetByteArray>(m.fnPtr);
+            g_drm_hooked.store(true, std::memory_order_release);
+        }
+        env->DeleteLocalRef(cls);
+
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_HOOK", "delayed",
+                       g_drm_hooked.load() ? "applied" : "retry");
+        }
+        if (attached) g_vm->DetachCurrentThread();
+    }
+    (void)api;
+    return nullptr;
 }
 
 } // namespace
@@ -79,65 +159,20 @@ bool needs_mediadrm_hook() noexcept {
     return v != g_cfg.ident.val_map.end() && v->second.size() == 64;
 }
 
-bool install_mediadrm_hook(zygisk::Api *api, JNIEnv *env) {
-    // 先说明「为什么装/不装」，否则失败时日志里什么都看不到
-    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-        std::string why = "ok";
-        if (!g_cfg.ident.enabled) {
-            why = "ident_off";
-        } else if (!g_cfg.ident.java_hook) {
-            why = "hook_off";
-        } else {
-            auto en = g_cfg.ident.val_map.find("ENABLED");
-            if (en == g_cfg.ident.val_map.end()) {
-                why = "no_enabled_key";
-            } else if (en->second.find("drm_id") == std::string::npos) {
-                why = "drm_not_enabled";
-            } else {
-                auto v = g_cfg.ident.val_map.find("DRM_ID");
-                if (v == g_cfg.ident.val_map.end()) {
-                    why = "no_drm_value";
-                } else if (v->second.size() != 64) {
-                    why = "drm_len_" + std::to_string(v->second.size());
-                }
-            }
-        }
-        emit_probe("DRM_NEED", "state", why);
-    }
+bool request_mediadrm_hook(zygisk::Api *api, JNIEnv *env) {
     if (!api || !env || !needs_mediadrm_hook()) return false;
-    if (g_drm_hooked.load(std::memory_order_acquire)) return true;
+    if (!g_vm) env->GetJavaVM(&g_vm);
+    if (g_drm_requested.exchange(true, std::memory_order_acq_rel)) return g_drm_hooked.load();
 
-    // 主动加载类：hookJniNativeMethods 只对已注册的方法生效
-    jclass cls = env->FindClass("android/media/MediaDrm");
-    if (env->ExceptionCheck() || !cls) {
-        env->ExceptionClear();
-        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("DRM_HOOK", "FindClass", "failed");
-        }
+    auto *arg = new DelayedArg{api};
+    pthread_t tid;
+    if (pthread_create(&tid, nullptr, delayed_install, arg) != 0) {
+        delete arg;
+        g_drm_requested.store(false, std::memory_order_release);
         return false;
     }
-
-    JNINativeMethod m = {
-        "native_getStringProperty",
-        "(JLjava/lang/String;)Ljava/lang/String;",
-        reinterpret_cast<void *>(&hook_get_string_property),
-    };
-    api->hookJniNativeMethods(env, "android/media/MediaDrm", &m, 1);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(cls);
-        return false;
-    }
-    if (m.fnPtr != nullptr && m.fnPtr != reinterpret_cast<void *>(&hook_get_string_property)) {
-        orig_get_string_property = reinterpret_cast<TGetString>(m.fnPtr);
-        g_drm_hooked.store(true, std::memory_order_release);
-    }
-    env->DeleteLocalRef(cls);
-
-    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-        emit_probe("DRM_HOOK", "JNI", g_drm_hooked.load() ? "applied" : "not_found");
-    }
-    return g_drm_hooked.load();
+    pthread_detach(tid);
+    return true;
 }
 
 } // namespace mirage
