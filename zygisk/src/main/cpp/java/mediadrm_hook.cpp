@@ -158,6 +158,53 @@ void *delayed_install(void *raw) {
         }
         if (!cls) continue;
 
+        // 先把类里真实的 native 方法名列出来：方法名/签名对不上时
+        // hookJniNativeMethods 会把入参原样退回（表现为 same_ptr），
+        // 只有看到真名字才能确定该 hook 哪个。
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            jclass class_cls = env->FindClass("java/lang/Class");
+            jmethodID get_declared = class_cls ? env->GetMethodID(
+                class_cls, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;") : nullptr;
+            jobjectArray arr = get_declared
+                ? static_cast<jobjectArray>(env->CallObjectMethod(cls, get_declared)) : nullptr;
+            if (env->ExceptionCheck()) { env->ExceptionClear(); arr = nullptr; }
+            if (arr) {
+                jclass method_cls = env->FindClass("java/lang/reflect/Method");
+                jmethodID get_name = method_cls ? env->GetMethodID(
+                    method_cls, "getName", "()Ljava/lang/String;") : nullptr;
+                jmethodID is_native = method_cls ? env->GetMethodID(
+                    method_cls, "getModifiers", "()I") : nullptr;
+                jsize n = env->GetArrayLength(arr);
+                int shown = 0;
+                for (jsize i = 0; i < n && shown < 24; ++i) {
+                    jobject mth = env->GetObjectArrayElement(arr, i);
+                    if (!mth) continue;
+                    jstring nm = get_name ? static_cast<jstring>(
+                        env->CallObjectMethod(mth, get_name)) : nullptr;
+                    if (nm && !env->ExceptionCheck()) {
+                        const char *c = env->GetStringUTFChars(nm, nullptr);
+                        if (c) {
+                            // 只报告 native 方法：0x0100 = Modifier.NATIVE
+                            jint mod = is_native ? env->CallIntMethod(mth, is_native) : 0;
+                            if (env->ExceptionCheck()) env->ExceptionClear();
+                            if (mod & 0x0100) {
+                                emit_probe("DRM_METHODS", c, "native");
+                                ++shown;
+                            }
+                            env->ReleaseStringUTFChars(nm, c);
+                        }
+                        env->DeleteLocalRef(nm);
+                    } else if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    }
+                    env->DeleteLocalRef(mth);
+                }
+                env->DeleteLocalRef(arr);
+                if (method_cls) env->DeleteLocalRef(method_cls);
+            }
+            if (class_cls) env->DeleteLocalRef(class_cls);
+        }
+
         JNINativeMethod m = {
             "native_getPropertyByteArray",
             "(JLjava/lang/String;)[B",
