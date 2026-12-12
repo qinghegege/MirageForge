@@ -41,6 +41,54 @@ bool hex_to_bytes(const std::string &hex, uint8_t *out, size_t out_len) {
     return true;
 }
 
+// 两个候选形态都要支持：不同 Android 版本对外的 JNI 注册名不同。
+//   A: getPropertyByteArray(String)            3 参数（DoppId 在 Android 17 上用这个）
+//   B: native_getPropertyByteArray(long, String) 4 参数（旧版 AOSP 声明）
+using TGetBA3 = jbyteArray (*)(JNIEnv *, jobject, jstring);
+TGetBA3 orig_get_ba3 = nullptr;
+
+jbyteArray replace_if_device_id(JNIEnv *env, jbyteArray out, jstring name) {
+    if (!out || env->ExceptionCheck()) return out;
+    auto it = g_cfg.ident.val_map.find("DRM_ID");
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 64) return out;
+
+    const char *prop = env->GetStringUTFChars(name, nullptr);
+    bool is_target = prop && std::strcmp(prop, "deviceUniqueId") == 0;
+    if (prop) env->ReleaseStringUTFChars(name, prop);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return out; }
+    if (!is_target) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) emit_probe("DRM_SKIP", "property", "other");
+        return out;
+    }
+    jsize len = env->GetArrayLength(out);
+    if (len != 32) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) emit_probe("DRM_SKIP", "length", std::to_string(len));
+        return out;
+    }
+    uint8_t fake[32];
+    if (!hex_to_bytes(it->second, fake, sizeof(fake))) return out;
+
+    jbyteArray repl = env->NewByteArray(32);
+    if (env->ExceptionCheck() || !repl) {
+        env->ExceptionClear();
+        if (repl) env->DeleteLocalRef(repl);
+        return out;
+    }
+    env->SetByteArrayRegion(repl, 0, 32, reinterpret_cast<const jbyte *>(fake));
+    env->DeleteLocalRef(out);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); env->DeleteLocalRef(repl); return nullptr; }
+    if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_DRM_ID", "getPropertyByteArray", it->second);
+    }
+    return repl;
+}
+
+jbyteArray hook_get_ba3(JNIEnv *env, jobject self, jstring name) {
+    if (!orig_get_ba3) return nullptr;
+    jbyteArray out = orig_get_ba3(env, self, name);
+    return replace_if_device_id(env, out, name);
+}
+
 // Widevine 的 deviceUniqueId 通过 getPropertyByteArray 取，值是 32 字节。
 // 只替换这一个属性：先看属性名，再看长度，两道都对上才动手。
 jbyteArray hook_get_property_byte_array(JNIEnv *env, jobject thiz, jlong ctx, jstring name) {
@@ -205,27 +253,36 @@ void *delayed_install(void *raw) {
             if (class_cls) env->DeleteLocalRef(class_cls);
         }
 
-        JNINativeMethod m = {
-            "native_getPropertyByteArray",
-            "(JLjava/lang/String;)[B",
+        // 候选 A：3 参数形态（getPropertyByteArray(String)）
+        JNINativeMethod m3 = {
+            const_cast<char *>("getPropertyByteArray"),
+            const_cast<char *>("(Ljava/lang/String;)[B"),
+            reinterpret_cast<void *>(&hook_get_ba3),
+        };
+        api->hookJniNativeMethods(env, "android/media/MediaDrm", &m3, 1);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        const bool ok3 = (m3.fnPtr != nullptr &&
+                          m3.fnPtr != reinterpret_cast<void *>(&hook_get_ba3));
+        if (ok3) orig_get_ba3 = reinterpret_cast<TGetBA3>(m3.fnPtr);
+
+        // 候选 B：4 参数形态（native_getPropertyByteArray(long, String)）
+        JNINativeMethod m4 = {
+            const_cast<char *>("native_getPropertyByteArray"),
+            const_cast<char *>("(JLjava/lang/String;)[B"),
             reinterpret_cast<void *>(&hook_get_property_byte_array),
         };
-        api->hookJniNativeMethods(env, "android/media/MediaDrm", &m, 1);
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            env->DeleteLocalRef(cls);
-            continue;
-        }
+        api->hookJniNativeMethods(env, "android/media/MediaDrm", &m4, 1);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        const bool ok4 = (m4.fnPtr != nullptr &&
+                          m4.fnPtr != reinterpret_cast<void *>(&hook_get_property_byte_array));
+        if (ok4) orig_get_property_byte_array = reinterpret_cast<TGetByteArray>(m4.fnPtr);
+
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
-            emit_probe("DRM_REG", "native_getPropertyByteArray",
-                       m.fnPtr ? (m.fnPtr == reinterpret_cast<void *>(&hook_get_property_byte_array)
-                                      ? "same_ptr" : "ok")
-                               : "null_ptr");
+            emit_probe("DRM_REG", "three_arg", ok3 ? "ok" : "no");
+            emit_probe("DRM_REG", "four_arg", ok4 ? "ok" : "no");
         }
-        if (m.fnPtr != nullptr && m.fnPtr != reinterpret_cast<void *>(&hook_get_property_byte_array)) {
-            orig_get_property_byte_array = reinterpret_cast<TGetByteArray>(m.fnPtr);
-            g_drm_hooked.store(true, std::memory_order_release);
-        }
+        if (ok3 || ok4) g_drm_hooked.store(true, std::memory_order_release);
+
         env->DeleteLocalRef(cls);
 
         if (__builtin_expect(g_cfg.probe.enabled, 0)) {
