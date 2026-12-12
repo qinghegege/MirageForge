@@ -206,6 +206,26 @@ void *delayed_install(void *raw) {
         }
         if (!cls) continue;
 
+        // 精确探测：这两个名字到底存不存在，不受枚举数量上限影响。
+        // 存在的那个才可能被 hookJniNativeMethods 接管。
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            jmethodID p3 = env->GetMethodID(cls, "getPropertyByteArray",
+                                            "(Ljava/lang/String;)[B");
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            jmethodID p4 = env->GetMethodID(cls, "native_getPropertyByteArray",
+                                            "(JLjava/lang/String;)[B");
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            jmethodID p_ba = env->GetMethodID(cls, "getPropertyByteArray",
+                                              "(Ljava/lang/String;)[B");
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            emit_probe("DRM_PROBE", "getPropertyByteArray",
+                       p3 ? "exists" : "absent");
+            emit_probe("DRM_PROBE", "native_getPropertyByteArray",
+                       p4 ? "exists" : "absent");
+            emit_probe("DRM_PROBE", "sanity_methodID",
+                       p_ba ? "exists" : "absent");
+        }
+
         // 先把类里真实的 native 方法名列出来：方法名/签名对不上时
         // hookJniNativeMethods 会把入参原样退回（表现为 same_ptr），
         // 只有看到真名字才能确定该 hook 哪个。
@@ -224,7 +244,7 @@ void *delayed_install(void *raw) {
                     method_cls, "getModifiers", "()I") : nullptr;
                 jsize n = env->GetArrayLength(arr);
                 int shown = 0;
-                for (jsize i = 0; i < n && shown < 24; ++i) {
+                for (jsize i = 0; i < n && shown < 64; ++i) {
                     jobject mth = env->GetObjectArrayElement(arr, i);
                     if (!mth) continue;
                     jstring nm = get_name ? static_cast<jstring>(
