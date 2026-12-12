@@ -39,6 +39,8 @@ jmethodID g_mid_parcel_set_pos       = nullptr;
 jmethodID g_mid_parcel_set_size      = nullptr;
 jmethodID g_mid_parcel_read_int      = nullptr;
 jmethodID g_mid_parcel_data_size     = nullptr;
+jmethodID g_mid_parcel_read_ba       = nullptr;
+jmethodID g_mid_parcel_write_ba      = nullptr;
 jmethodID g_mid_parcel_marshall       = nullptr;
 jmethodID g_mid_parcel_unmarshall     = nullptr;
 jmethodID g_mid_parcel_read_str      = nullptr;
@@ -576,6 +578,81 @@ void handle_mac_string_reply(JNIEnv *env, jobject replyObj, const char *val_key)
     }
 }
 
+// Android 16 上 MediaDrm 的 getPropertyByteArray 不是 native 方法，
+// 底层走 Binder（BpMediaDrm）。回包是 exception + byteArray，
+// Widevine 的 deviceUniqueId 固定 32 字节，按长度判定后整体替换。
+void handle_mediadrm_bytearray_reply(JNIEnv *env, jobject replyObj) {
+    if (!replyObj || !g_mid_parcel_read_int || !g_mid_parcel_read_ba ||
+        !g_mid_parcel_write_str || !g_mid_parcel_data_pos || !g_mid_parcel_set_pos) {
+        return;
+    }
+    auto it = g_cfg.ident.val_map.find("DRM_ID");
+    if (it == g_cfg.ident.val_map.end() || it->second.size() != 64) return;
+
+    jint orig_pos = env->CallIntMethod(replyObj, g_mid_parcel_data_pos);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    auto restore = [&]() {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, orig_pos);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    jint ex_code = env->CallIntMethod(replyObj, g_mid_parcel_read_int);
+    if (env->ExceptionCheck() || ex_code != 0) { restore(); return; }
+
+    auto arr = static_cast<jbyteArray>(env->CallObjectMethod(replyObj, g_mid_parcel_read_ba));
+    if (env->ExceptionCheck() || !arr) { restore(); return; }
+    jsize len = env->GetArrayLength(arr);
+    if (len != 32) {
+        if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+            emit_probe("DRM_SKIP", "binder_len", std::to_string(len));
+        }
+        env->DeleteLocalRef(arr);
+        restore();
+        return;
+    }
+
+    uint8_t fake[32];
+    for (size_t i = 0; i < 32; ++i) {
+        char c1 = it->second[i * 2], c2 = it->second[i * 2 + 1];
+        auto hv = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        int h = hv(c1), l = hv(c2);
+        if (h < 0 || l < 0) { env->DeleteLocalRef(arr); restore(); return; }
+        fake[i] = static_cast<uint8_t>((h << 4) | l);
+    }
+
+    jbyteArray repl = env->NewByteArray(32);
+    if (env->ExceptionCheck() || !repl) {
+        env->ExceptionClear();
+        if (repl) env->DeleteLocalRef(repl);
+        env->DeleteLocalRef(arr);
+        restore();
+        return;
+    }
+    env->SetByteArrayRegion(repl, 0, 32, reinterpret_cast<const jbyte *>(fake));
+    env->DeleteLocalRef(arr);
+
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_size, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    env->CallVoidMethod(replyObj, g_mid_parcel_write_no_ex);
+    if (g_mid_parcel_write_ba) {
+        env->CallVoidMethod(replyObj, g_mid_parcel_write_ba, repl, static_cast<jint>(0), static_cast<jint>(32));
+    }
+    env->DeleteLocalRef(repl);
+    env->CallVoidMethod(replyObj, g_mid_parcel_set_pos, static_cast<jint>(0));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (__builtin_expect(g_cfg.probe.enabled, 0)) {
+        emit_probe("IDENT_DRM_ID", "IMediaDrm.byteArray", it->second);
+    }
+}
+
 // GAID / App Set ID 的回包结构相同：
 //   exception(int) + id(String) + flag(int)
 // 只有确认「读完 String+int 后正好到达包尾」才改写，多一个字节都不碰。
@@ -885,9 +962,10 @@ jboolean hook_BinderProxy_transactNative(
     const bool hit_bt = needs_mac_bt_route();
     const bool hit_wifi = needs_mac_wlan_route();
     const bool hit_drm = needs_drm_route();
+    const bool hit_drm_ba = needs_mediadrm_binder_route();
     if (__builtin_expect(!hit_am && !hit_pm && !hit_tel && !hit_aid &&
                          !hit_gaid && !hit_appset && !hit_bt && !hit_wifi &&
-                         !hit_drm, 1)) {
+                         !hit_drm && !hit_drm_ba, 1)) {
         return ok;
     }
 
@@ -950,6 +1028,10 @@ jboolean hook_BinderProxy_transactNative(
     }
     if (hit_wifi && binder_proxy_has_desc(env, thiz, "android.net.wifi.IWifiManager")) {
         handle_wifi_mac_by_scan(env, replyObj, "MAC_WLAN0");
+        return ok;
+    }
+    if (hit_drm_ba && binder_proxy_has_desc(env, thiz, "android.media.IMediaDrm")) {
+        handle_mediadrm_bytearray_reply(env, replyObj);
         return ok;
     }
     if (hit_drm && binder_proxy_has_desc(env, thiz, "android.media.IMediaDrm")) {
@@ -1028,6 +1110,8 @@ bool init_binder_common_refs(JNIEnv *env) {
     g_mid_parcel_write_no_ex   = env->GetMethodID(g_cls_parcel, "writeNoException", "()V");
     g_mid_parcel_write_int     = env->GetMethodID(g_cls_parcel, "writeInt", "(I)V");
     g_mid_parcel_data_size     = env->GetMethodID(g_cls_parcel, "dataSize", "()I");
+    g_mid_parcel_read_ba       = env->GetMethodID(g_cls_parcel, "createByteArray", "()[B");
+    g_mid_parcel_write_ba      = env->GetMethodID(g_cls_parcel, "writeByteArray", "([BII)V");
     g_mid_parcel_marshall      = env->GetMethodID(g_cls_parcel, "marshall", "()[B");
     g_mid_parcel_unmarshall    = env->GetMethodID(g_cls_parcel, "unmarshall", "([BII)V");
     g_mid_parcel_write_str     = env->GetMethodID(g_cls_parcel, "writeString", "(Ljava/lang/String;)V");
@@ -1246,6 +1330,16 @@ bool init_content_provider_route(JNIEnv *env) {
 
 } // namespace
 
+bool needs_mediadrm_binder_route() noexcept {
+    if (g_cfg.ident.prop_only) return false;
+    if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
+    auto it = g_cfg.ident.val_map.find("ENABLED");
+    if (it == g_cfg.ident.val_map.end()) return false;
+    if (it->second.find("drm_id") == std::string::npos) return false;
+    auto v = g_cfg.ident.val_map.find("DRM_ID");
+    return v != g_cfg.ident.val_map.end() && v->second.size() == 64;
+}
+
 bool needs_drm_route() noexcept {
     if (g_cfg.ident.prop_only) return false;   // 仅属性面模式：不装任何 ident 钩子
     if (!g_cfg.ident.enabled || !g_cfg.ident.java_hook) return false;
@@ -1331,7 +1425,8 @@ bool needs_binder_tx_router() noexcept {
     return needs_am_mem_binder_route() || needs_pm_feature_binder_route() ||
            needs_telephony_ident_route() || needs_serial_ident_route() ||
            needs_android_id_route() || needs_gaid_route() || needs_appset_route() ||
-           needs_mac_bt_route() || needs_mac_wlan_route() || needs_drm_route();
+           needs_mac_bt_route() || needs_mac_wlan_route() || needs_drm_route() ||
+           needs_mediadrm_binder_route();
 }
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
@@ -1352,8 +1447,10 @@ bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env) {
     const bool bt_ready = needs_mac_bt_route();
     const bool wifi_ready = needs_mac_wlan_route();
     const bool drm_ready = needs_drm_route();
+    const bool drm_ba_ready = needs_mediadrm_binder_route();
     if (!am_ready && !pm_ready && !tel_ready && !aid_ready &&
-        !gaid_ready && !appset_ready && !bt_ready && !wifi_ready && !drm_ready) {
+        !gaid_ready && !appset_ready && !bt_ready && !wifi_ready && !drm_ready &&
+        !drm_ba_ready) {
         return false;
     }
 

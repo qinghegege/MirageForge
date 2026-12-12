@@ -25,6 +25,7 @@ bool needs_appset_route() noexcept;
 bool needs_mac_bt_route() noexcept;
 bool needs_mac_wlan_route() noexcept;
 bool needs_drm_route() noexcept;
+bool needs_mediadrm_binder_route() noexcept;
 bool needs_binder_tx_router() noexcept;
 
 bool install_binder_tx_router(zygisk::Api *api, JNIEnv *env);
